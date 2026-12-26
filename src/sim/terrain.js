@@ -116,7 +116,7 @@ function sampleFar(x, z) {
 // Lakes and ponds (sites with `lakes`, tools/bake_england.py): how far (x, z)
 // is from the nearest one's shore (m, negative in it), and its level.
 let shores = null;
-function nearestLake(x, z) {
+export function nearestLake(x, z) {
   shores ??= (LOCATION.data.lakes ?? []).map(({ level, pts }) => {
     const p = [];
     for (let i = 0; i < pts.length; i += 2) p.push([pts[i], pts[i + 1]]);

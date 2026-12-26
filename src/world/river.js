@@ -303,6 +303,7 @@ function waterMaterial(still) {
           float t = uWaterTime / LIFE;
           vec3 wave = vec3(0.0);
           float streak = 0.0;
+          float lace = 0.0;
           float total = 0.0;
           for (int k = 0; k < 2; k++) {
             float ph = fract(t + 0.5 * float(k));
@@ -311,10 +312,14 @@ function waterMaterial(still) {
             vec2 q = vec2(vSt.x - speed * (ph - 0.5) * LIFE + turn * 37.3, vSt.y + turn * 11.9);
             wave += rvSurface(q, pf) * w * w;
             streak += rvNoise(vec2(q.x / 5.5, q.y / 0.7) + 60.0).x * rvNoise(q / 0.5 + 90.0).x * w * w;
+            #ifndef STILL
+            if (pf < 0.06) lace += (0.5 * rvNoise(q / 0.16 + 31.0).x + 0.32 * rvNoise(q / 0.062 + 7.0).x + 0.18 * rvNoise(q / 0.024).x) * w * w;
+            #endif
             total += w * w;
           }
           wave /= sqrt(total);
           streak /= total;
+          lace /= total;
           float rough = 0.8 + 0.9 * riffle;
           #ifdef STILL
           // (Gusts ruffle patches of it; between them it's glassy.)
@@ -349,6 +354,8 @@ function waterMaterial(still) {
           float foam = smoothstep(0.44, 0.62, streak + 0.13 * riffle + 0.25 * (wave.x - 0.15)) * riffle * smoothstep(0.5, 3.0, inside) * 0.75;
           foam = max(foam, 0.5 * smoothstep(0.32, 0.5, streak) * (1.0 - smoothstep(0.1, 0.8, abs(inside - 0.35))) * vSt.w);
           foam *= 1.0 - 0.7 * smoothstep(0.1, 0.8, pf);
+          // Close to, it's a lace of bubbles, not a sheet.
+          foam *= mix(smoothstep(0.62, 0.8, lace + 0.24 * foam) * 1.1, 1.0, smoothstep(0.015, 0.06, pf));
           float a = 1.0 - (1.0 - fres) * (1.0 - murk);
           a *= smoothstep(-0.05, 0.25, inside + (1.0 - vSt.w) * 0.3 * (rvNoise(vRiverWorld.xz / 2.0).x - 0.3));
           vec3 colour = sky * fres + body * (1.0 - fres) * murk + uSunGlint * glint * (1.0 - foam);

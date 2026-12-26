@@ -5,6 +5,7 @@
 import { Group, Mesh, MeshStandardMaterial, Vector3, CylinderGeometry, BoxGeometry, SphereGeometry, LatheGeometry, Vector2, Shape, SplineCurve, ExtrudeGeometry, Color, Float32BufferAttribute } from 'three';
 import { loft, naca } from './geom.js';
 import { artwork } from './sportJetPaint.js';
+import { floatKeel, floatBeam, floatDeck } from '../sim/hydro.js';
 
 const mm = (pts) => 'M' + pts.map(([x, y]) => `${x} ${y}`).join('L') + 'Z';
 
@@ -123,6 +124,50 @@ export function superCubModel(g) {
     return ring;
   }
 
+  /** A pair of floats on struts, instead of the wheels (the shape the water feels: hydro.js). */
+  function floats(F) {
+    for (const side of [-1, 1]) {
+      const S = side > 0 ? 'R' : 'L';
+      const gear = group(root, `gear_${S}`);
+      // Across it: keel, chines, sides and a rounded deck, with the points on
+      // its edges doubled to keep them sharp.
+      const ring = (x, keel) => {
+        const b = Math.max(0.006, floatBeam(F, x)) / 2;
+        const deck = floatDeck(F, x);
+        const chine = Math.min(keel + b * F.vee, deck - 0.004);
+        const shoulder = Math.max(chine + 0.001, deck - 0.3 * b);
+        const half = [[0, keel], [b, chine], [b, chine], [b * 0.97, shoulder], [b * 0.8, deck - 0.09 * b], [b * 0.42, deck]];
+        return [...half, ...half.slice().reverse().map(([z, y]) => [-z, y])].map(([z, y]) => new Vector3(x, y, side * F.z + z));
+      };
+      const fore = Array.from({ length: 15 }, (_, i) => F.step + (F.bow - 0.001 - F.step) * Math.sin(((14 - i) / 14) * Math.PI / 2));
+      const aft = [0, 0.25, 0.5, 0.75, 1].map((t) => F.step + (F.stern - F.step) * t - 1e-5);
+      const two = (p) => (p.y > floatDeck(F, p.x) - 0.0045 ? black : main);
+      add(gear, loft(fore.map((x) => ring(x, floatKeel(F, x))), { color: two }), paint);
+      add(gear, loft(aft.map((x) => ring(x, floatKeel(F, x))), { color: two }), paint);
+      // A dark stripe along the outer side, and a rubber bumper on the bow.
+      const y = F.keel + F.height * 0.72;
+      add(gear, new BoxGeometry(0.4, 0.007, 0.0012).translate(-0.06, y, side * (F.z + F.beam / 2 - 0.0004)), dark);
+      add(gear, new SphereGeometry(0.0085, 14, 10).scale(0.8, 1, 1.3).translate(F.bow - 0.002, floatKeel(F, F.bow) + 0.011, side * F.z), rubber);
+      // Struts: an N each side, a wire across, and spreader bars between them.
+      const top = (x) => new Vector3(x, -0.076, side * 0.043);
+      const foot = (x, over = 0) => new Vector3(x, floatDeck(F, x), side * (F.z - over));
+      for (const x of [0.105, -0.075]) {
+        rod(gear, top(x), foot(x, 0.012), 0.0032, steel);
+        rod(gear, foot(x, 0.012), new Vector3(x, floatDeck(F, x) + 0.001, 0), 0.0026, steel);
+        add(gear, new BoxGeometry(0.03, 0.004, 0.02).translate(x, floatDeck(F, x), side * (F.z - 0.012)), dark);
+      }
+      rod(gear, top(0.105), foot(-0.075, 0.012), 0.0024, steel);
+      rod(gear, foot(0.105, 0.012), new Vector3(-0.075, -0.076, -side * 0.02), 0.0011, steel);
+      // The water rudder, on a post off the stern (it steers as a tail wheel does).
+      const R = F.rudder;
+      const deck = floatDeck(F, F.stern);
+      const blade = group(gear, 'tailwheel', R.x, deck, side * F.z, 'y');
+      add(blade, new BoxGeometry(0.004, deck - R.y + 0.016, 0.004).translate(R.x, (deck + R.y) / 2 + 0.008, side * F.z), steel);
+      add(blade, new BoxGeometry(0.032, 0.044, 0.0018).translate(R.x - 0.013, R.y + 0.004, side * F.z), dark);
+      add(gear, new BoxGeometry(0.016, 0.004, 0.012).translate(F.stern - 0.004, deck - 0.004, side * F.z), dark);
+    }
+  }
+
   // --- Fuselage, cowl, spinner ---
   add(root, lay(loft(g.fuselage.map((s) => section(...s))), ART), sides);
   for (const side of [-1, 1]) {
@@ -216,6 +261,11 @@ export function superCubModel(g) {
     const m = ([x, z]) => [x, side * z];
     plate(tail, [[T.leX, 0], ...le, [T.hingeX, T.half], [T.hingeX, 0]].map(m), 0.009, white, { flat: true, y: T.y });
     plate(elevator, [[T.hingeX - 0.001, 0.01], [T.hingeX - 0.001, T.half - 0.002], ...te.slice(0, -1).reverse(), [T.hingeX - 0.045, 0.024], [T.hingeX - 0.025, 0.014]].map(m), 0.0075, white, { flat: true, y: T.y });
+  }
+
+  if (g.floats) {
+    floats(g.floats);
+    return root;
   }
 
   // --- Undercarriage: sprung wire tripods and balloon tyres ---

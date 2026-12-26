@@ -55,7 +55,34 @@ function layout(o) {
     wheel: { x: 0.1, y: -0.155, z: 0.125, radius: 0.06, width: 0.046 },
     tailWheel: { x: -0.632, y: -0.06, radius: 0.015 },
     strut: { front: [0.015, -0.076], top: [0.045, -0.075], z: 0.33 },
+    floats: o.floats ? floatShape(o.floats) : null,
   };
+}
+
+/**
+ * The optional foam float set in place of the wheels (src/sim/hydro.js says
+ * what each figure is). FMS sells one for this model but gives no
+ * measurements, so its size is an estimate by the usual rules: floats three
+ * quarters of the aeroplane's length that would carry about twice its weight,
+ * bows ahead of the prop, the step just behind the balance point.
+ */
+function floatShape(f) {
+  return {
+    bow: f.bow, step: f.step, stern: f.stern, keel: f.keel, beam: f.beam, height: f.height, z: f.spread / 2,
+    rise: 0.6 * f.height, stepUp: 0.011, afterbody: f.afterbody, vee: Math.tan(f.deadrise), sit: 0.02,
+    rudder: { x: f.stern - 0.012, y: f.keel + 0.004, depth: 0.03, area: 0.0011, throw: 35 * deg },
+  };
+}
+
+/** Its keels, for the ground (a beach, wet grass or snow): they slide. */
+function floatContacts(F) {
+  const at = (S, side, n, x, y) => ({ name: `float-${S}-${n}`, pos: [x, y, side * F.z], type: 'skid', k: 900, c: 14, mu: 0.3, crashSpeed: 3.6, trackWidth: 0.05 });
+  return [['L', -1], ['R', 1]].flatMap(([S, side]) => [
+    at(S, side, 'step', F.step, F.keel),
+    at(S, side, 'fore', F.step + 0.4 * (F.bow - F.step), F.keel),
+    at(S, side, 'bow', F.bow - 0.02, F.keel + F.rise * 0.9),
+    at(S, side, 'stern', F.stern, F.keel + F.stepUp + (F.step - F.stern) * Math.tan(F.afterbody)),
+  ]);
 }
 
 /** @param {object} o  settings from the JSON file (angles in radians by now) */
@@ -165,7 +192,9 @@ export function buildSuperCub(o) {
     name: o.name,
     mass: o.mass,
     inertia: o.inertia, // roll, yaw, pitch (estimated)
-    parasite: { x: 0.013, y: 0.05, z: 0.075 }, // tyres, gear wires, wing struts, square cabin
+    // Tyres or floats, gear wires, wing struts, square cabin.
+    parasite: L.floats ? { x: 0.0145, y: 0.085, z: 0.115 } : { x: 0.013, y: 0.05, z: 0.075 },
+    ...(L.floats ? { floats: L.floats } : {}),
     surfaces: [...wing, ...tail, fin, ...body],
     wingAspectRatio: AR,
     wingArea,
@@ -208,10 +237,12 @@ export function buildSuperCub(o) {
       levelGain: { roll: 1.6, pitch: 1.8 },
     },
     contacts: [
+      ...(L.floats ? floatContacts(L.floats) : [
       // Fat tyres on bungee-sprung legs: soft, and they roll over anything.
       { name: 'wheel-L', pos: [W.x, W.y - W.radius, -W.z], type: 'wheel', k: 650, c: 13, rollScale: 0.5, crashSpeed: 6 },
       { name: 'wheel-R', pos: [W.x, W.y - W.radius, W.z], type: 'wheel', k: 650, c: 13, rollScale: 0.5, crashSpeed: 6 },
       { name: 'tail-wheel', pos: [TW.x, TW.y - TW.radius, 0], type: 'wheel', k: 900, c: 9, crashSpeed: 5, steer: 25 * deg },
+      ]),
       { name: 'prop-low', pos: [L.prop.x, L.prop.y - L.prop.radius, 0], type: 'prop', k: 1500, c: 10, crashSpeed: 0 },
       hard('nose', [0.3, -0.004, 0], 3),
       ...[-1, 1].flatMap((s) => {

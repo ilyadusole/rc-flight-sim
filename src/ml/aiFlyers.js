@@ -54,7 +54,7 @@ async function loadSkills(id) {
 
 export class AiFlyers {
   /**
-   * @param {object} env   { ground, wind, obstacles } (as for Aircraft)
+   * @param {object} env   { ground, wind, obstacles, water } (as for Aircraft)
    * @param {object} field { x, z, radius } where they fly, and for circuits
    *                       `strip` (src/ml/guidance.js Strip) and `pilot` { x, z }
    * @param {(id: string) => object} getEntry  aircraft registry lookup

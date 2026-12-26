@@ -21,7 +21,9 @@ export function airframeLevels(ac, prev) {
   const wheels = Math.min(1, Math.sqrt((ac.rollingPower || 0) / 12));
   const fast = Math.min(1, Math.max(0, ((ac.airspeed || 0) - 16) / 16));
   const whistle = fast * fast * (1 - (ac.wingStall || 0));
-  return { servo, wheels, whistle };
+  // Water rushing along the floats, hissing as they skim.
+  const water = ac.onWater ? Math.min(1, (ac.hydro?.speed ?? 0) / 7) : 0;
+  return { servo, wheels, whistle, water };
 }
 
 export function airframeSound(ctx, master, wind) {
@@ -44,6 +46,7 @@ export function airframeSound(ctx, master, wind) {
   gear.start();
   const roll = band(wind, 0.85);
   const whistle = band(wind, 28);
+  const rush = band(wind, 0.5);
   return (ac, dop, fpv, distance, t) => {
     const level = airframeLevels(ac, prev);
     const near = fpv ? 1 : Math.min(1, 3 / Math.max(1, distance));
@@ -51,6 +54,7 @@ export function airframeSound(ctx, master, wind) {
     gear.frequency.setTargetAtTime(motorHz, t, 0.015);
     buzz(2 * motorHz, 0.045 * near * level.servo, t);
     roll((145 + 180 * level.wheels) * dop, 0.52 * level.wheels, t);
+    rush((420 + 1500 * level.water) * dop, 0.5 * level.water ** 1.4, t);
     whistle((400 + 44 * Math.min(50, ac.airspeed || 0)) * dop, 0.32 * level.whistle, t);
   };
 }
