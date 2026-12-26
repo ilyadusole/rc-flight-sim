@@ -13,6 +13,7 @@ import { prepareAirframe, flexWings, tailLoss, bodyForces } from './airframe.js'
 import { wingFlow, buffet } from './wingFlow.js';
 import { coefficients, liftSlope } from './aero.js';
 import { Obstacles } from './obstacles.js';
+import { prepareHydro, findWater, dryOff, waterForces, restOnWater } from './hydro.js';
 
 const RHO = 1.225;
 const G = 9.81;
@@ -68,8 +69,8 @@ export function branchAt(x, y, z) {
 
 export function partOf(name) {
   if (name === 'prop-low' || name === 'nose') return 'prop';
-  if (name === 'wheel-L') return 'wheelL';
-  if (name === 'wheel-R') return 'wheelR';
+  if (/^(wheel|float)-L/.test(name)) return 'wheelL'; // (its undercarriage, whatever it stands on)
+  if (/^(wheel|float)-R/.test(name)) return 'wheelR';
   if (/fin-top|tail-end|skid|tail-wheel|stab-tip/.test(name)) return 'tail';
   if (/cabin-top|upper-centre|wing-top/.test(name)) return 'canopy';
   if (/tip-L|-L\d-le$/.test(name)) return 'wingL';
@@ -84,7 +85,8 @@ function vec(a) {
 export class Aircraft {
   /**
    * @param {object} def   aircraft definition (see se5a.js)
-   * @param {object} env   { ground: { heightAt(x,z), normalAt(x,z,out) }, wind: { at(pos,t,out) } }
+   * @param {object} env   { ground: { heightAt(x,z), normalAt(x,z,out) }, wind: { at(pos,t,out) },
+   *                       water: { at(x,z,out) } (src/sim/water.js), obstacles }
    */
   constructor(def, env) {
     this.def = def;
@@ -160,6 +162,8 @@ export class Aircraft {
     this.inFoliage = false;
 
     // State
+    this.windNow = new Vector3(); // where it is, at the last step
+    prepareHydro(this);
     this.position = new Vector3();
     this.velocity = new Vector3();
     this.orientation = new Quaternion();
@@ -193,7 +197,7 @@ export class Aircraft {
     /**
      * Things hit, for their sounds (src/audio/engine.js takes them):
      * { kind, speed (m/s) }, kind: 'ground' | 'wheel' | 'wood' | 'hard' |
-     * 'metal' | 'twigs' | 'crunch' (a part breaking) | 'prop' (a prop strike).
+     * 'metal' | 'twigs' | 'water' | 'crunch' (a part breaking) | 'prop' (a prop strike).
      */
     this.impacts = [];
     this._impactAt = {};
@@ -229,6 +233,17 @@ export class Aircraft {
 
   /** Place the aircraft at rest on the ground in its three-point attitude. */
   resetOnGround(x, z, headingRad = 0) {
+    // On floats, over water: floating.
+    const W = this.def.floats && this.env.water?.at(x, z);
+    if (W && this.env.ground.heightAt(x, z) < W.level - 0.12) {
+      this.#resetCommon();
+      const { y, pitch } = restOnWater(this, W.level);
+      this.orientation.setFromAxisAngle(_yAxis, headingRad).multiply(_q.setFromAxisAngle(new Vector3(0, 0, 1), pitch));
+      this.position.set(x, y, z);
+      this.velocity.set(W.flowX, 0, W.flowZ);
+      this.onGround = true;
+      return;
+    }
     // Main wheels = front-most gear contact; tail = rear-most (skid or tail wheel).
     const gear = this.contacts.filter((c) => c.type === 'wheel' || c.type === 'skid');
     const wheel = gear.reduce((a, b) => (b.pos.x > a.pos.x ? b : a));
@@ -294,6 +309,9 @@ export class Aircraft {
     this.crashReason = '';
     this.propBroken = false;
     this.onGround = false;
+    dryOff(this);
+    this.waves = null;
+    this.wetFor = 0;
     for (const c of this.contacts) {
       c.onGround = false;
       c.depth = c.load = c.rimSpeed = c.toe = 0;
@@ -372,7 +390,8 @@ export class Aircraft {
       }
     } else return;
     this.damage[part] = Math.sign(severity) * amount;
-    const names = { wheelL: 'L gear', wheelR: 'R gear', wingL: 'L wing', wingR: 'R wing' };
+    const gear = this.def.floats ? 'float' : 'gear';
+    const names = { wheelL: `L ${gear}`, wheelR: `R ${gear}`, wingL: 'L wing', wingR: 'R wing' };
     this.damageLabel = Object.keys(this.damage).map(key => names[key]).join(' · ');
   }
 
@@ -431,6 +450,7 @@ export class Aircraft {
   update(dt, substep = 1 / 600) {
     const n = Math.max(1, Math.ceil(dt / substep));
     const h = dt / n;
+    findWater(this, dt);
     for (let i = 0; i < n; i++) this.step(h);
   }
 
@@ -445,6 +465,7 @@ export class Aircraft {
     const agl = W ? this.position.y - this.env.ground.heightAt(this.position.x, this.position.z) : 0;
     const wind = W ? W.at(this.position, this.time, _tmp, agl) : _tmp.set(0, 0, 0);
     _windCG.copy(wind);
+    this.windNow.copy(wind);
     _v.copy(this.velocity).sub(wind).applyQuaternion(_qi); // body-frame air velocity
     const vAxial = Math.max(0, _v.x);
     this.airspeed = _v.length();
@@ -666,6 +687,8 @@ export class Aircraft {
     const fWorld = _fw.copy(_f).applyQuaternion(q);
     fWorld.y -= this.mass * G;
     this.#groundContacts(fWorld, _m, q, _qi, dt);
+    if (this.water) this.#inWater(waterForces(this, fWorld, _m, q, _qi, dt), dt);
+    else if (this.onWater || this.propInWater) dryOff(this);
     this.#snowDrag(fWorld, _m, q, _qi);
     if (this.env.obstacles) this.#obstacleContacts(fWorld, _m, q, _qi);
     // Anything towed on a cord (the insect net, src/sim/net.js) pulls on the tail.
@@ -723,6 +746,37 @@ export class Aircraft {
         this.velocity.set(def.handLaunch.speed, 0, 0).applyQuaternion(q);
       }
     }
+  }
+
+  /** What being in the water means: a splash, a wetting, a capsize. */
+  #inWater(state, dt) {
+    if (!state) return;
+    if (this.onWater) this.onGround = true;
+    const level = this.water.level;
+    // Parts going in hard: water's as good as solid at speed.
+    for (const c of this.contacts) {
+      _r.copy(c.pos).applyQuaternion(this.orientation);
+      const wet = this.position.y + _r.y < level;
+      if (wet && !c.wet && !(c.part && this.broken.has(c.part))) {
+        _w.copy(this.omega).applyQuaternion(this.orientation);
+        const vn = -_vt.crossVectors(_w, _r).add(this.velocity).y;
+        const speed = this.velocity.length();
+        if (vn > 0.35) this.#impact('water', vn + 0.15 * speed);
+        const float = c.part === 'wheelL' || c.part === 'wheelR';
+        // (Flat on, or a part caught at speed.)
+        const hit = float ? vn : Math.max(vn, 0.3 * speed);
+        if (c.type !== 'prop' && c.crashSpeed && hit > 1.15 * c.crashSpeed) {
+          this.crash(float ? 'Landed too hard on the water' : `Hit the water (${c.name})`);
+          this.breakAt(c, hit);
+        }
+      }
+      c.wet = wet;
+    }
+    if (state.prop && this.#propTurning && this.velocity.length() > 5) this.#propHit(this.velocity.length());
+    // In it, rather than on it.
+    const swamped = this.def.floats ? state.up < 0.35 && state.n > 2 : state.n > 2;
+    this.wetFor = swamped ? this.wetFor + dt : 0;
+    if (this.wetFor > (this.def.floats ? 0.6 : 0.15)) this.crash(this.def.floats ? 'Capsized' : 'In the water');
   }
 
   /** Mix stick inputs with gyro/attitude feedback, like AS3X+ and SAFE Select. */

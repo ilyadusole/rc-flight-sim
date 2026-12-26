@@ -165,7 +165,7 @@ for (const entry of AIRCRAFT) {
         expect(pullFromCruise(1).rollRate).toBeLessThan(2.6); // rad/s, ~150°/s (a biplane may snap a little)
       });
 
-      it.skipIf(handLaunch)(entry.def.tricycle ? 'sits level on its main wheels and nose wheel' : 'sits on its main wheels and tail skid / tail wheel', () => {
+      it.skipIf(handLaunch || entry.def.floats)(entry.def.tricycle ? 'sits level on its main wheels and nose wheel' : 'sits on its main wheels and tail skid / tail wheel', () => {
         const ac = new Aircraft(def, { ground });
         ac.resetOnGround(0, 0, 0);
         ac.update(3);

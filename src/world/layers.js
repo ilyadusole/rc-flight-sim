@@ -7,6 +7,7 @@ export const LAYER = {
   road: -20,
   water: -19, // over its bed and the roads' edges
   snowMarks: -18,
+  wake: -18, // (on the water)
   paint: -17, // a challenge's lines and rings on the grass
   shadow: -16, // the planes' and balloons' (over the paint too)
 };

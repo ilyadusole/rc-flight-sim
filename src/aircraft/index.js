@@ -46,7 +46,7 @@ export function buildAircraft(json) {
 }
 
 // Every model file, in this order first (the first is the default), then any others.
-const ORDER = ['eflite-se5a-900', 'buschtrottel-shockcub', 'buschtrottel-highlander', 'buschtrottel-agro', 'fms-super-cub-1300', 'ft-mini-f22', 'hobbyzone-aeroscout', 'multiplex-easystar', 'kestrel-3d', 'eflite-habu-ss-50', 'fms-futura-64', 'arrows-l39-50'];
+const ORDER = ['eflite-se5a-900', 'buschtrottel-shockcub', 'buschtrottel-highlander', 'buschtrottel-agro', 'fms-super-cub-1300', 'fms-super-cub-1300-floats', 'ft-mini-f22', 'hobbyzone-aeroscout', 'multiplex-easystar', 'kestrel-3d', 'eflite-habu-ss-50', 'fms-futura-64', 'arrows-l39-50'];
 const files = Object.values(import.meta.glob('./models/*.json', { eager: true, import: 'default' }));
 files.sort((a, b) => {
   const ia = ORDER.indexOf(a.id);

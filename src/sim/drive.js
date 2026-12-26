@@ -27,13 +27,13 @@ export function driveStep(ac, velocity, dt) {
   const { motor: m, battery: pack } = ac.def;
   // A crash doesn't cut the power: the motor answers the throttle for as long
   // as it has a prop to turn and a battery to run on.
-  const target = ac.propBroken || ac.battery.used >= pack.capacity ? 0 : ac.controls.throttle;
+  const target = ac.propBroken || ac.propInWater || ac.battery.used >= pack.capacity ? 0 : ac.controls.throttle;
   const coast = target < ac.throttleActual;
   const tau = m.spoolTime * (coast ? (m.edf ? 1.35 : 1.12) : 1);
   ac.throttleActual += (target - ac.throttleActual) * -Math.expm1(-dt / tau);
   // Stop the exponential coast at the ESC deadband. The rotor can still windmill.
   if (target === 0 && ac.throttleActual < .001) ac.throttleActual = 0;
-  const throttle = ac.propBroken ? 0 : ac.throttleActual;
+  const throttle = ac.propBroken || ac.propInWater ? 0 : ac.throttleActual;
   const axial = Math.max(0, velocity.x);
   const pitch = m.pitchSpeed;
   const advance = axial / Math.max(1, pitch * Math.pow(throttle, .75));

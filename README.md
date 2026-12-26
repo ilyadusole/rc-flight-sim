@@ -10,6 +10,7 @@ A browser-based radio-control aeroplane simulator with **line-of-sight** and
 | **Buschtrottel Highlander** | Same airframe with an angular tail and square wing tips. |
 | **Buschtrottel Agro** | Low wing with V-struts to the upper fuselage, full-span ailerons, black canopy block, low tailplane; orange and white; 8x4.5 three-blade prop. |
 | **[FMS Super Cub 1300mm](https://fmshobby.com/products/fms-1300mm-pa-18-with-reflex-v3)** | Foam PA-18 bush plane, 1300 mm span, 1.45 kg, with working flaps (**Q**: up, half, full) and 120 mm balloon tyres. |
+| **[FMS Super Cub on floats](https://fmshobby.com/products/1300mm-pa-18-float-set)** | The same plane on a pair of floats with water rudders, about 1.6 kg: starts on the water ([Float planes](#float-planes)). |
 | **Flite Test Mighty Mini F-22** | Foam-board pusher jet, 508 mm: the prop spins in a slot in the middle of the diamond wing; elevons, canted fins, no rudder or wheels. Hand-launched. |
 | **HobbyZone AeroScout S 2 1.1m** | Foam beginner trainer for club training: high wing with dihedral, pusher prop behind the cabin, tricycle gear with the nose wheel on the rudder. Starts in SAFE. |
 | **[Arrows L-39 Albatros 50mm EDF](https://www.arrowshobby.com/products/arrows-50mm-l-39-edf-pnp-with-vector)** | 659 mm span, 808 mm long, 480 g. 11-blade fan on 3S 1300 mAh. Hand launch and belly landing. |
@@ -194,7 +195,7 @@ not strengthen the spar. These estimates are for the simulator only.
 | F-22 | 6 | −4 |
 | Buschtrottel variants | 7 | −5 |
 | Arrows jets, Habu SS and Futura (estimated) | 8 | −5 |
-| Super Cub | 5.5 | −3.5 |
+| Super Cub (wheels or floats) | 5.5 | −3.5 |
 | Kestrel | 10 | −10 |
 
 The table uses multiples of the stock model's estimated 1 G wing-root
@@ -259,6 +260,32 @@ Releasing: merge the dev branch into `main` with a merge commit
 (`git merge --no-ff`). Pages ignores a second deployment of a commit it has
 already deployed, so fast-forwarding `main` to a commit the dev branch already
 published leaves the live page on the older build.
+
+## Float planes
+
+Pick the **FMS Super Cub on floats** and it starts on the water, with you on
+the shore: the lake at the Country Flying Club, the big lake west of Barrack
+Field, the long one south of High School Field, or the Drau at the Austrian
+Valley. The Ski Resort has no water: there it slides on the snow or grass.
+
+- **Taxi** at about a fifth throttle, steering with the rudder (it turns the
+  water rudders too). Let go and it turns into the wind by itself.
+- **Take off** into the wind: stick back at first to keep the bows up, ease
+  forward as it climbs onto the step and speeds up, then a little back again
+  to lift off. Stick forward at full power and it noses in.
+- **Land** slowly and slightly nose up. A drop of more than about 4 m/s
+  breaks the floats off, and a strong wind on its side can blow it over.
+
+**How it works** (`src/sim/hydro.js`): each float is cut into 14 slices. Each
+slice has the buoyancy of the water it moves aside, planing lift from its
+speed and angle (after Savitsky's planing hull figures), skin friction, and
+its sides' grip on the water. Behind the step the water is left in a trough,
+so the plane can rotate and unstick. Wind raises small waves
+(JONSWAP, for 100 m of water), and the river carries the plane downstream at
+the speed it is drawn flowing. `src/sim/water.js` says where the water is. Any other
+plane that comes down in water floats, drags to a stop and drowns its motor.
+FMS sells a float set for this model but publishes no sizes, so the floats'
+size and weight are estimates.
 
 ## Tuning the aircraft
 
@@ -786,6 +813,7 @@ can be read and edited on GitHub:
 | `buschtrottel-highlander.json` | Buschtrottel Highlander |
 | `buschtrottel-agro.json` | Buschtrottel Agro |
 | `fms-super-cub-1300.json` | FMS Super Cub 1300mm |
+| `fms-super-cub-1300-floats.json` | FMS Super Cub on floats |
 | `ft-mini-f22.json` | Flite Test Mighty Mini F-22 |
 | `hobbyzone-aeroscout.json` | HobbyZone AeroScout S 2 1.1m |
 | `multiplex-easystar.json` | Multiplex EasyStar |

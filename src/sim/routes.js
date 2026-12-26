@@ -58,10 +58,11 @@ for (let i = 1; i < (RIVER?.length ?? 0); i++) {
 
 /**
  * The river at (x, z), or null if it's not close: { d: m from the water's
- * edge (negative: in the water), level: its height, s: m downstream }.
+ * edge (negative: in the water), level: its height, s: m downstream, dx, dz:
+ * the way it flows }.
  * (The same object each time.)
  */
-const found = { d: 0, level: 0, s: 0 };
+const found = { d: 0, level: 0, s: 0, dx: 1, dz: 0 };
 export function riverAt(x, z) {
   const list = reaches?.at(x, z);
   if (!list) return null;
@@ -82,6 +83,8 @@ export function riverAt(x, z) {
     found.d = off - w;
     found.level = a.level + (b.level - a.level) * t;
     found.s = a.s + (b.s - a.s) * t;
+    found.dx = dx / (b.s - a.s);
+    found.dz = dz / (b.s - a.s);
   }
   return found;
 }

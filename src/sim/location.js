@@ -79,6 +79,9 @@ const HOME = {
     // A lake out beyond the runway to the north-east (src/sim/lake.js):
     // ~120 x 70 m, its water 45 cm below the field, 2.2 m deep in the middle.
     lake: { x: 95, z: -130, rx: 58, rz: 34, angle: 20, level: -0.45, depth: 2.2 },
+    // Float planes (src/sim/water.js waterBase): you on the shore by the
+    // jetty, the plane out on the water.
+    water: { pilot: [73, -106], start: [88, -122] },
   },
 };
 
@@ -89,6 +92,8 @@ const WATERBEACH = {
   // Its baked data: a JSON file, fetched with progress (src/ui/loading.js).
   dataUrl: () => import('../locations/waterbeach.json?url'),
   layout: {
+    // Float planes fly from the big lake a kilometre west (src/sim/water.js waterBase).
+    water: { pilot: [-741, -431], start: [-764, -441] },
     // The cricket pitch in the middle of the field is the runway: 28 m,
     // heading about 101°/281°, moved 20 m east along its line (its west end
     // was close under the curved row of trees). You stand where you did,
@@ -159,6 +164,8 @@ const IMPINGTON = {
   summary: 'A school sports field on the edge of a village, with houses and trees round it.',
   dataUrl: () => import('../locations/impington.json?url'),
   layout: {
+    // Float planes fly from the long lake south of the village (src/sim/water.js waterBase).
+    water: { pilot: [380, 975], start: [368, 955] },
     // You stand 5 m south of the big tree clump in the middle of the field,
     // looking south-east across it; the strip lies across your view, 25 m out.
     pilot: [-65, -3.75],
@@ -192,6 +199,8 @@ const GLOCKNERHOF = {
   dataUrl: () => import('../locations/glocknerhof.json?url'),
   zone: 1, // (its clocks are an hour ahead of England's)
   layout: {
+    // Float planes fly from the Drau, seen from its near bank (src/sim/water.js waterBase).
+    water: { pilot: [1, 553], start: [2, 574] },
     // The 200 m mown grass runway runs along the valley floor between the
     // access road (west) and a maize field (east), about 11° west of
     // north-south like the road. You stand at the safety net in front of the

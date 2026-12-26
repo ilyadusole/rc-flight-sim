@@ -65,6 +65,11 @@ export function playImpact(ctx, out, buf, { kind, speed }) {
       tone(ctx, out, at, { freq: 120, to: 85, dur: 0.08, gain: 0.5 * s });
       burst(ctx, out, buf, at, { type: 'lowpass', freq: 600, dur: 0.06, gain: 0.35 * s });
       break;
+    case 'water': // a slap, then the splash falling back
+      burst(ctx, out, buf, at, { type: 'lowpass', freq: 900, dur: 0.09, gain: 1.1 * s });
+      burst(ctx, out, buf, at + 0.03, { freq: 1700, q: 0.5, dur: 0.35, gain: 0.8 * s });
+      burst(ctx, out, buf, at + 0.18, { type: 'highpass', freq: 3000, dur: 0.5, gain: 0.25 * s });
+      break;
     case 'wood':
       burst(ctx, out, buf, at, { freq: 2300, q: 3, dur: 0.04, gain: 1.4 * s });
       tone(ctx, out, at, { freq: 200, to: 150, dur: 0.12, gain: 0.7 * s, type: 'triangle' });

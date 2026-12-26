@@ -14,6 +14,8 @@ import { Input } from './input/input.js';
 import { TouchControls, isTouchDevice } from './input/touch.js';
 import { CameraRig, CAMERA_LABELS } from './view/cameras.js';
 import { SmokeTrail } from './view/smoke.js';
+import { Wake } from './view/wake.js';
+import { water, waterAt, waterBase } from './sim/water.js';
 import { Debris } from './view/debris.js';
 import { wingFlex } from './view/wingFlex.js';
 import { modelPoints, SnowTracks, snowDepth } from './world/snowTracks.js';
@@ -206,10 +208,14 @@ let updateFlex;
 let modelBack = 0; // how far the model reaches behind its middle (m; set in replaceModel, for handHold)
 
 /** Swap in another aircraft: new flight model, 3D model and camera mounts. */
-const debris = new Debris(world.scene, ground);
+// (Broken-off parts float.)
+const debris = new Debris(world.scene, { heightAt: (x, z) => Math.max(ground.heightAt(x, z), (waterAt(x, z)?.level ?? -1e9) - 0.02) });
 const smoke = new SmokeTrail();
 const smokeLight = world.sun.color.clone();
+const sunLight = world.sun.color.clone();
 world.scene.add(smoke.mesh);
+const wake = new Wake(); // foam and spray off floats (and splashes)
+world.scene.add(wake.root);
 // Tracks in lying snow from the wheels, skids and airframe.
 const { texel: markTexel, tiles: markTiles } = quality.snowMarks;
 const gl2 = renderer.getContext();
@@ -269,7 +275,7 @@ function loadAircraft(id) {
   entry = getAircraft(id);
   settings.aircraft = entry.id;
   // With your own tuning (Menu → Tuning, src/sim/tuning.js) applied.
-  aircraft = new Aircraft(tunedDef(entry.def, loadTuning(entry.id)), { ground, wind, obstacles });
+  aircraft = new Aircraft(tunedDef(entry.def, loadTuning(entry.id)), { ground, wind, obstacles, water });
   aircraft.assistMode = settings.assist;
   replaceModel();
   watching = null;
@@ -281,7 +287,7 @@ function loadAircraft(id) {
 function retune() {
   const old = aircraft;
   const oldProp = JSON.stringify(old.def.motor.prop);
-  aircraft = new Aircraft(tunedDef(entry.def, loadTuning(entry.id)), { ground, wind, obstacles });
+  aircraft = new Aircraft(tunedDef(entry.def, loadTuning(entry.id)), { ground, wind, obstacles, water });
   for (const k of ['position', 'velocity', 'orientation', 'omega']) aircraft[k].copy(old[k]);
   for (const k of ['controls', 'servo', 'flaps', 'assistMode', 'throttleActual', 'motorTemp', 'escTemp', 'held', 'crashed', 'crashReason', 'propBroken', 'battery', 'time', 'loads']) aircraft[k] = old[k];
   for (const [part, severity] of Object.entries(old.damage)) aircraft.setDamage(part, severity);
@@ -520,6 +526,7 @@ function handHold(def) {
 
 function resetAircraft() {
   smoke.clear();
+  wake.clear();
   // Put the model back together if anything broke off.
   if (aircraft.broken.size || debris.items.length) replaceModel();
   // Take off into wind along the runway (which may be turned: the club frame).
@@ -548,8 +555,31 @@ function resetAircraft() {
     input.kb.throttle = 0.5;
     saved = 'done';
   }
+  // A float plane: on the water, where there is some, and you on its shore.
+  const base = entry.def.floats ? waterBase(settings.windDir, settings.windSpeed, obstacles) : null;
+  if (entry.def.floats && !base && !saved && !noWaterSaid) {
+    toast('No water to fly from here: starting on the ground. It slides on its floats.');
+    noWaterSaid = true;
+  }
+  if (base) {
+    const [px, pz] = pilotSpot();
+    const p = aircraft.position;
+    const at = saved === 'done' ? [p.x, p.z] : saved ? [saved.x, saved.z] : base.start;
+    // (A saved spot: whichever you'd see it better from.)
+    if (Math.hypot(at[0] - base.pilot[0], at[1] - base.pilot[1]) < Math.hypot(at[0] - px, at[1] - pz)) {
+      rig.walk.x = base.pilot[0] - px - settings.pilotX;
+      rig.walk.z = base.pilot[1] - pz - settings.pilotZ;
+    }
+  }
   if (saved === 'done') {
     // (Started.)
+  } else if (base && !saved) {
+    const h = base.heading;
+    const [x, z] = [base.start[0] + Math.sin(h) * lane * 4, base.start[1] + Math.cos(h) * lane * 4];
+    if (settings.startMode === 'air') {
+      aircraft.resetInAir(new Vector3(x, waterAt(x, z).level + 25 + lane * 4, z), h, 13);
+      input.kb.throttle = 0.5;
+    } else aircraft.resetOnGround(x, z, h);
   } else if (slope && !saved && settings.startMode === 'air') {
     const { x, y, z, h } = skiStart(lane, true);
     aircraft.resetInAir(new Vector3(x, y, z), h, 14);
@@ -621,6 +651,7 @@ function selectAircraft(id) {
 // --- Multiplayer -------------------------------------------------------------
 const mp = new Multiplayer();
 mp.extra = () => challenges.netState();
+let noWaterSaid = false;
 let mpGraceUntil = 0; // no collisions just after a reset
 const peers = new Peers(world.scene, ground);
 peers.addShadow = (model, span) => {
@@ -643,7 +674,7 @@ let aiStripFor = null; // the wind it was worked out for
 const ai = (() => {
   const [x, z] = clubToWorld(RUNWAY.x, RUNWAY.z);
   const [px, pz] = pilotSpot();
-  return new AiFlyers({ ground, wind, obstacles }, { x, z, radius: 90, strip: aiStripNow, pilot: { x: px, z: pz }, windSpeed: settings.windSpeed }, getAircraft);
+  return new AiFlyers({ ground, wind, obstacles, water }, { x, z, radius: 90, strip: aiStripNow, pilot: { x: px, z: pz }, windSpeed: settings.windSpeed }, getAircraft);
 })();
 // You in their way (rolling or sat on their lane, or low over it): they
 // hold short, or go around. Their lane is 5 m beside the runway, so you on
@@ -1120,6 +1151,8 @@ function frame(now) {
     aircraft.wingOverstress = settings.wingOverstress;
     aircraft.update(dt);
     smoke.update(dt, aircraft, wind, settings.smoke);
+    wake.update(dt, aircraft, smokeLight.copy(world.hemi.color).multiplyScalar(world.hemi.intensity * 0.3)
+      .add(sunLight.copy(world.sun.color).multiplyScalar(world.sun.intensity * 0.3)));
     if (smoke.mesh.visible) {
       smoke.mesh.material.color.copy(world.hemi.color).multiplyScalar(world.hemi.intensity * 0.45)
         .add(smokeLight.copy(world.sun.color).multiplyScalar(world.sun.intensity * 0.4));
