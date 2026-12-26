@@ -1190,6 +1190,7 @@ export class World {
       this.buildingDetails = new BuildingDetails(this.quality);
       const houses = buildingsMesh(ob.buildings, LOCATION.id, this.buildingDetails);
       addSnowCover(addCloudShadows(houses.material), { roofs: true });
+      snowUniforms.uRoofDepth.value = LOCATION.data?.ski ? 2.4 : 1; // (a mountain winter's)
       this.roofSnow = new RoofSnow(houses.userData.roofs, this.quality);
       houses.userData.kind = 'building';
       this.scene.add(houses, this.buildingDetails.mesh, this.roofSnow.group);

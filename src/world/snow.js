@@ -90,6 +90,7 @@ const SNOW_BAND = 60;
 
 /** Shared by every material with snow cover. */
 export const snowUniforms = {
+  uRoofDepth: { value: 1 }, // how thick it gets on roofs (roofSnow.js)
   uSnow: { value: 0 }, // cover, 0-1
   // The snow line (m above the site's origin: the world's y) and how much
   // lower it is facing north; 1e5: none.

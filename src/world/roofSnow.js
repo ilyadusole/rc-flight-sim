@@ -1,9 +1,9 @@
 // Snow lying on roofs: a blanket with some thickness, not a coat of paint.
 //
-// It's lumpy, thinner along the ridge where the wind takes it, hangs a little
-// over the eaves in a rounded lip, and on some roofs has slid off in
-// stretches, down to the tiles. Two drawings of the one shape (roofSnowShape.js,
-// worked out from the roof position alone, so they agree):
+// Nothing disturbs it up there: it lies smooth and even, rounds over the
+// ridge and off the gable ends, and hangs a little over the eaves in a soft,
+// rounded lip, here and there with a row of icicles under it. Two drawings of the one shape (roofSnowShape.js, worked out
+// from the roof position alone, so they agree):
 //
 //   far    on the buildings' own roofs, per pixel (snow.js addSnowCover with
 //          `roofs`, by each roof corner's `roofAt`)
@@ -13,28 +13,18 @@
 // roofAt: metres along the roof, metres down from its ridge, metres from ridge
 // to eaves (-1: a flat roof; 0: not a roof), and the building's own number.
 import {
-  BufferAttribute, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry,
+  BufferAttribute, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, MeshPhongMaterial, Object3D, InstancedBufferAttribute, InstancedBufferGeometry,
   Mesh, MeshLambertMaterial, ShapeUtils, Sphere, Vector2, Vector3,
 } from 'three';
 import { addCloudShadows } from './clouds.js';
 import { ROOF_SNOW_GLSL } from './roofSnowShape.js';
 import { SNOW_GLSL, addSnowCover, snowUniforms } from './snow.js';
+import { noise3, rng } from '../sim/treeShapes.js';
 
 const V = new Vector3();
 
 /** A building's number for its snow (whole, small: it goes into noise). */
 export const roofSeed = (b) => 1 + (Math.abs(Math.round(b.x0 * 7 + b.z0 * 13)) % 89);
-
-/** A number whose roof keeps all its snow (neither slid off nor blown off its ridge), for roofs with none of their own to show under it. */
-export const KEEPS_SNOW = (() => {
-  const fract = (x) => x - Math.floor(x);
-  const hash = (a, b) => { // (snHash)
-    const [x, y] = [fract(a * 0.1031), fract(b * 0.1031)];
-    const d = x * (y + 33.33) + y * (x + 33.33) + x * (x + 33.33);
-    return fract((x + y + 2 * d) * (x + d));
-  };
-  for (let seed = 1; ; seed++) if (hash(seed, 3) < 0.08 && hash(seed, 6) < 0.14) return seed;
-})();
 
 /**
  * The roofs of a site, as they're drawn (buildings.js).
@@ -53,7 +43,7 @@ export class RoofPlanes {
   object(o) {
     o.updateWorldMatrix(true, true);
     for (const corners of o.userData.roofs ?? []) {
-      this.slope(...corners.map((p) => o.localToWorld(new Vector3(...p)).toArray()), KEEPS_SNOW);
+      this.slope(...corners.map((p) => o.localToWorld(new Vector3(...p)).toArray()), 1);
     }
   }
 
@@ -63,24 +53,30 @@ export class RoofPlanes {
 }
 
 const PIECE = 5.5; // m along a roof to a grid
-const ALONG = 14;
-const DOWN = 8;
+const CREST = 0.9; // m either side of the ridge it's rounded over
+const ALONG = 4;
+const DOWN = 3;
+const ROUND = 22.5; // (and on round, under the lip, to:)
+const CURL = 135; // degrees between the rows round an edge
 
-// The grid: `at` (along, down: 0-1) and `lip` (how far round the rounded edge:
-// degrees off the end of the roof, and off the eaves; 180: tucked under it).
+// The grid: `at` (along, down: 0-1, with rows for the rounded ridge: metres
+// from it) and `lip` (how far round the rounded edge: degrees off the end of
+// the roof, and off the eaves; 180: tucked under it).
 function grid() {
-  const side = [[0, -180], [0, -90], [0, -62], [0, -30]];
-  const cols = [...side];
+  const round = [];
+  for (let a = ROUND; a <= CURL; a += ROUND) round.push(a);
+  round.push(180);
+  const cols = round.map((a) => [0, -a]).reverse();
   for (let i = 0; i <= ALONG; i++) cols.push([i / ALONG, 0]);
-  for (const [, a] of [...side].reverse()) cols.push([1, -a]);
-  const rows = [];
-  for (let j = 0; j <= DOWN; j++) rows.push([j / DOWN, 0]);
-  for (const a of [30, 62, 90, 180]) rows.push([1, a]);
+  for (const a of round) cols.push([1, a]);
+  const rows = [0, 0.25, 0.5].map((m) => [0, 0, m * CREST]);
+  for (let j = 0; j <= DOWN; j++) rows.push([j / DOWN, 0, CREST]);
+  for (const a of round) rows.push([1, a, CREST]);
   const at = [];
   const lip = [];
   const index = [];
-  rows.forEach(([v, down], j) => cols.forEach(([u, end], i) => {
-    at.push(u, v, 0);
+  rows.forEach(([v, down, from], j) => cols.forEach(([u, end], i) => {
+    at.push(u, v, from);
     lip.push(end, down);
     if (!i || !j) return;
     const k = j * cols.length + i;
@@ -124,30 +120,35 @@ vec3 rsPlace() {
   vec3 N = normalize(cross(S, T));
   N *= N.y < 0.0 ? -1.0 : 1.0;
   float to = level ? D : min(rsEdge(s, D, seed), rsEdge(s + 0.01, D, seed));
-  float t = v * to;
-  vec3 p = top + T * t;
-  vRoofAt = vec4(s, t, level ? -1.0 : D, seed);
-  float cover = rsCover(p.y);
-  float h;
-  if (level) {
-    // Its inside edge meets the even middle; it's drifted up outside.
-    h = rsFlat(seed, cover) + 0.004 + 0.11 * cover * smoothstep(0.0, 0.8, v) * rsLumps(p.xz + seed * 1.7);
-  } else {
-    // (Crept down, it's bunched up along its lower edge.)
-    h = rsDepth(p.xz, vRoofAt, cover) * (1.0 + 0.3 * smoothstep(to - 0.8, to, t));
-  }
-  // Round the edges, where this piece has the end of the roof.
-  float end = lip.x;
-  if (level || (end < 0.0 && piece.x > 0.01) || (end > 0.0 && piece.y < piece.z - 0.01)) end = 0.0;
-  float a = radians(end), d = radians(lip.y);
-  float under = (abs(end) > 179.0 || lip.y > 179.0) ? 1.0 : 0.0;
-  float near = 1.0 - smoothstep(0.6, 0.95, distance(cameraPosition, p) / roofReach);
+  float crest = min(${CREST.toFixed(2)} * sqrt(uRoofDepth), 0.3 * to);
+  float t = mix(position.z / ${CREST.toFixed(2)} * crest, to, v);
+  float cover = rsCover(top.y);
+  float near = 1.0 - smoothstep(0.6, 0.95, distance(cameraPosition, top + T * t) / roofReach);
+  float h = level ? rsFlat(seed, cover) + 0.004 : rsDepth((top + T * t).xz, vec4(s, t, D, seed), cover);
   h = max(h, -0.05) * near - 0.03 * (1.0 - near);
-  float out_ = 0.6 * max(h, 0.0);
-  float up = max(cos(a), 0.0) * max(cos(d), 0.0);
-  p.y += (1.0 - under) * h * up - under * 0.02;
-  p += (1.0 - under) * out_ * (T * sin(d) + S * sin(a));
-  rsNormal = normalize(N * (up + 0.05) + T * sin(d) + S * sin(a));
+  // The edges are well rounded where this piece has the end of the roof:
+  // falling away from some way in, bulging out over the edge and curling back
+  // under (a flat roof's, all within it).
+  float wide = min(max(h, 0.0) * (level ? 1.5 : 1.9), 0.3 * to);
+  float inside = max(0.0, wide - (level ? 0.0 : 0.62 * max(h, 0.0)));
+  float end = level ? 0.0 : u < 0.001 && piece.x < 0.01 ? -1.0 : u > 0.999 && piece.y > piece.z - 0.01 ? 1.0 : 0.0;
+  float a = end == 0.0 ? 0.0 : radians(abs(lip.x)), d = radians(lip.y);
+  bool under = (end != 0.0 && abs(lip.x) > 179.0) || lip.y > 179.0;
+  if (under || level) { a = min(a, 1.5708); d = min(d, 1.5708); }
+  float fall = (v > 0.999 ? wide * sin(d) - inside : 0.0);
+  t += under && lip.y > 179.0 ? -inside : fall;
+  float side = end * (under && abs(lip.x) > 179.0 ? -inside : wide * sin(a) - inside);
+  vec3 p = top + T * t + S * side;
+  vRoofAt = vec4(s, min(t, to), level ? -1.0 : D, seed);
+  float ca = cos(a), cd = cos(d);
+  float up = cd < -0.01 ? 0.45 * cd : ca < -0.01 ? 0.2 * ca * max(cd, 0.0) : ca * cd;
+  p.y += under ? -0.02 : h * up;
+  // (Over the ridge the two sides run together in a curve.)
+  float off = max(0.0, 1.0 - t / crest);
+  float pitch = level ? 0.0 : (top.y - low.y) / D;
+  p.y -= 0.5 * pitch * crest * off * off * step(0.0, h);
+  vec3 out_ = normalize(mix(N, vec3(0.0, 1.0, 0.0), off));
+  rsNormal = normalize(out_ * (1.7 * up + 0.02) + T * sin(d) + S * end * sin(a));
   return p;
 #endif
 }
@@ -174,6 +175,76 @@ function blanket(lid, reach) {
   };
   mat.customProgramCacheKey = () => `roof-snow${lid ? '-lid' : ''}`;
   return addSnowCover(mat, { roofs: true });
+}
+
+// --- Icicles -------------------------------------------------------------------
+
+const ICICLES = 45; // m from the camera they're drawn to
+
+/** One icicle, 1 m long, hanging from the origin: knobbly, tapering to a point. */
+function icicle() {
+  const SIDES = 6;
+  const rings = [0, 0.1, 0.28, 0.5, 0.75, 1];
+  const pos = [];
+  const index = [];
+  rings.forEach((t, j) => {
+    const r = 0.055 * (1 - t) ** 0.85 * (1 + 0.16 * Math.sin(t * 23)) + 0.0015;
+    for (let i = 0; i < SIDES; i++) {
+      const a = (i / SIDES) * 2 * Math.PI;
+      pos.push(Math.cos(a) * r, -t, Math.sin(a) * r);
+      if (!j) continue;
+      const k = j * SIDES + i;
+      const l = j * SIDES + ((i + 1) % SIDES);
+      index.push(k, k - SIDES, l - SIDES, k, l - SIDES, l);
+    }
+  });
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The icicles along one piece of a roof's eaves: [x, y, z, length, thickness][],
+ * the same every time. Only some roofs have any, in runs, a few long ones
+ * among many short.
+ */
+export function iciclesOn({ eaveA, eaveB, piece: [from, to, of, seed] }) {
+  if (of < 0) return [];
+  const side = Math.round(eaveA[0] * 3.1 + eaveA[2] * 7.7);
+  const own = noise3(seed * 1.37, 3.5, 0.5);
+  const rnd = rng(1 + ((Math.imul(side, 73856093) ^ Math.imul(Math.round(from * 10) + 1, 19349663)) >>> 0) % 2147483646);
+  const out = [];
+  for (let s = from + 0.12; s < to - 0.08; s += 0.07 + 0.2 * rnd()) {
+    const run = noise3(s / 1.9 + seed * 5.3, side * 0.37, 9.5);
+    const many = Math.max(0, run - 0.74 + 0.3 * own) * 3;
+    if (rnd() > many) continue;
+    const k = (s - from) / (to - from);
+    const length = (0.09 + 0.6 * Math.min(1, many) * rnd() ** 2.2);
+    out.push([...eaveA.map((v, i) => v + (eaveB[i] - v) * k), length, 0.55 + 0.4 * rnd() + length * 0.6]);
+  }
+  return out;
+}
+
+function iceMaterial() {
+  const mat = addCloudShadows(new MeshPhongMaterial({ color: '#dcebf4', emissive: '#26343f', specular: '#ffffff', shininess: 120, transparent: true, opacity: 0.7 }));
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev?.(shader, renderer);
+    Object.assign(shader.uniforms, snowUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uSnow, uSnowLine, uRoofDepth;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 iceRoot = instanceMatrix[3].xyz;
+        float iceSnow = max(uSnow, smoothstep(uSnowLine - 60.0, uSnowLine + 60.0, iceRoot.y));
+        // (Longer in the mountains, and from the bottom of a deeper lip.)
+        transformed.y *= 0.75 + 0.25 * uRoofDepth;
+        transformed.y -= 0.075 * (uRoofDepth - 1.0) / length(instanceMatrix[1].xyz);
+        transformed *= smoothstep(0.35, 0.8, iceSnow) * (1.0 - smoothstep(0.7, 0.95, distance(cameraPosition, iceRoot) / ${ICICLES.toFixed(1)}));`);
+  };
+  mat.customProgramCacheKey = () => 'icicles';
+  return mat;
 }
 
 /** How far a polygon's corners move to bring its sides in by `by` (m). */
@@ -255,7 +326,31 @@ export class RoofSnow {
       this.lids = this.#mesh(l, true);
       this.group.add(this.lids);
     }
+    this.icicles = new InstancedMesh(icicle(), iceMaterial(), Math.round(quality.nearRadius * 2.4));
+    this.icicles.count = 0;
+    this.icicles.frustumCulled = false;
+    this.icicles.receiveShadow = true;
+    this.icicles.raycast = () => {};
+    this.group.add(this.icicles);
     this.group.visible = false;
+  }
+
+  #hang(near) {
+    const m = this.icicles;
+    const o = new Object3D();
+    m.count = 0;
+    for (const [d, p] of near) {
+      if (d > ICICLES) continue;
+      for (const [x, y, z, length, thick] of (p.icicles ??= iciclesOn(p))) {
+        if (m.count >= m.instanceMatrix.count) break;
+        // (From under the lip.)
+        o.position.set(x, y - 0.02, z);
+        o.scale.set(thick, length, thick);
+        o.updateMatrix();
+        m.setMatrixAt(m.count++, o.matrix);
+      }
+    }
+    m.instanceMatrix.needsUpdate = true;
   }
 
   #mesh(geometry, lid) {
@@ -297,9 +392,10 @@ export class RoofSnow {
       if (d < range + 5) near.push([d, p]);
     }
     this.reach.value = range;
+    near.sort((x, y) => x[0] - y[0]);
+    this.#hang(near);
     if (near.length > this.capacity) {
       // The nearest, and none sticking up where the rest are left out.
-      near.sort((x, y) => x[0] - y[0]);
       this.reach.value = Math.max(5, Math.min(range, near[this.capacity][0] - 5));
       near.length = this.capacity;
     }

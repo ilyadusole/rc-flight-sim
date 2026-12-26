@@ -4,7 +4,7 @@ import { Vector3 } from 'three';
 import { prepareBuilding } from '../src/sim/buildings.js';
 import { buildingsMesh } from '../src/world/buildings.js';
 import { QUALITY } from '../src/world/quality.js';
-import { RoofSnow } from '../src/world/roofSnow.js';
+import { RoofSnow, iciclesOn } from '../src/world/roofSnow.js';
 import { snowUniforms } from '../src/world/snow.js';
 import { analogLetters } from '../src/ui/osd.js';
 
@@ -68,6 +68,21 @@ describe('snow on roofs', () => {
       expect(snow.reach.value).toBeGreaterThan(20);
       for (const a of Object.values(snow.attrs)) expect(a.array.every(Number.isFinite)).toBe(true);
     }
+  });
+
+  it('hangs icicles from the eaves of some houses, a few of them long', () => {
+    snowUniforms.uSnow.value = 1;
+    const snow = new RoofSnow(site('reiteralm').userData.roofs, QUALITY.medium);
+    const each = snow.pieces.map(iciclesOn);
+    const all = each.flat();
+    const bare = each.filter((l) => !l.length).length / each.length;
+    expect(bare).toBeGreaterThan(0.4);
+    expect(bare).toBeLessThan(0.9);
+    expect(Math.max(...all.map((i) => i[3]))).toBeLessThan(0.75);
+    expect(all.filter((i) => i[3] > 0.35).length / all.length).toBeLessThan(0.25);
+    expect(snow.pieces.map(iciclesOn)).toEqual(each);
+    snow.update(new Vector3(-32, 6, 60));
+    expect(snow.icicles.count).toBeLessThanOrEqual(snow.icicles.instanceMatrix.count);
   });
 
   it('covers the chalets and the hotel too', () => {
