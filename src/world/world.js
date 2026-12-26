@@ -17,6 +17,7 @@ import {
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { heightAt, gridHeight, gridCoordinate, TERRAIN_SIZE, TERRAIN_SEGMENTS, RUNWAY, PILOT_PAD } from '../sim/terrain.js';
 import { BuildingDetails } from './buildingDetails.js';
+import { RoofPlanes, RoofSnow } from './roofSnow.js';
 import { buildingsMesh } from './buildings.js';
 import { clubAngle, LOCATION } from '../sim/location.js';
 import { sunPosition, moonPosition, solarHours } from './sun.js';
@@ -1180,12 +1181,14 @@ export class World {
       }
     }
     this.buildingDetails = null;
+    this.roofSnow = null;
     if (ob.buildings.length) {
       this.buildingDetails = new BuildingDetails(this.quality);
       const houses = buildingsMesh(ob.buildings, LOCATION.id, this.buildingDetails);
-      addSnowCover(addCloudShadows(houses.material));
+      addSnowCover(addCloudShadows(houses.material), { roofs: true });
+      this.roofSnow = new RoofSnow(houses.userData.roofs, this.quality);
       houses.userData.kind = 'building';
-      this.scene.add(houses, this.buildingDetails.mesh);
+      this.scene.add(houses, this.buildingDetails.mesh, this.roofSnow.group);
     }
     for (const f of ob.fences) {
       const o = siteFence(f);
@@ -1208,6 +1211,7 @@ export class World {
   /** Redraw the site's trees, buildings and fences after the obstacles were reloaded with edits. */
   rebuildSite() {
     this.buildingDetails?.dispose();
+    this.roofSnow?.dispose();
     for (const o of this.siteObjects) {
       this.scene.remove(o);
       this.builtScenery.splice(this.builtScenery.indexOf(o), 1);
@@ -1584,7 +1588,11 @@ export class World {
     }
     // Focal length relative to a 45° vertical field of view.
     const zoom = camera?.isPerspectiveCamera ? camera.projectionMatrix.elements[5] * Math.tan(Math.PI / 8) : 1;
-    if (!this.googleMode) this.buildingDetails?.update(camPos, zoom);
+    if (!this.googleMode) {
+      this.buildingDetails?.update(camPos, zoom);
+      this.roofSnow?.update(camPos, zoom);
+      this.hutSnow?.update(camPos, zoom);
+    }
     this.lodAt = { x: camPos.x, z: camPos.z, y: camPos.y, zoom };
     for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom)) this.#syncTwigs(lod);
   }
@@ -1647,6 +1655,10 @@ export class World {
       shadowy(o);
       this.club.add(o);
     }
+    const huts = new RoofPlanes();
+    for (const o of clubThings) huts.object(o);
+    this.hutSnow = huts.slopes.length ? new RoofSnow(huts, this.quality) : null;
+    if (this.hutSnow) this.scene.add(this.hutSnow.group);
     for (const o of ob.tents.map(t => t.marquee ? fieldMarquee(t) : pyramidTent(t))) {
       shadowy(o);
       o.userData.kind = 'tent';

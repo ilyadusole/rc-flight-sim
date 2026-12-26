@@ -20,6 +20,7 @@
 
 import { LAKE_GLSL } from '../sim/lake.js';
 import { snowRelief } from './snowRelief.js';
+import { ROOF_SNOW, ROOF_SNOW_GLSL } from './roofSnowShape.js';
 
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -247,6 +248,7 @@ const GLINT_LIGHT = /* glsl */ `
  *   amount    how much of the lying snow it holds (default 1; foliage less)
  *   strength  how white it can go (default 1; less for things drawn as a
  *             mass of fine twigs, where the dark wood shows between)
+ *   roofs     buildings: thick, lumpy snow on their roofs (roofSnow.js)
  *   foliage   leaves and needles: their normals say little (they lean
  *             only a little up or down, and a conifer's all lean the same:
  *             src/world/fluffy.js), so snow is dappled through the crown
@@ -258,11 +260,12 @@ export function addSnowCover(material, opts = {}) {
   const strength = (opts.strength ?? 1).toFixed(3);
   const foliage = !!opts.foliage;
   const sparkle = !!opts.sparkle;
+  const roofs = !!opts.roofs;
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prev?.(shader, renderer);
     Object.assign(shader.uniforms, snowUniforms);
-    if (sparkle) shader.uniforms.snowRelief = { value: snowRelief() };
+    if (sparkle || roofs) shader.uniforms.snowRelief = { value: snowRelief() };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowWorld;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -278,6 +281,7 @@ export function addSnowCover(material, opts = {}) {
         varying vec3 vSnowWorld;
         ${SNOW_GLSL}
         ${sparkle ? GLINT_GLSL + DRIFT_GLSL : ''}
+        ${roofs ? `uniform sampler2D snowRelief;\nvarying vec4 vRoofAt;\n${ROOF_SNOW_GLSL}` : ''}
         ${LAKE_GLSL}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float snowMask = 0.0;
@@ -357,6 +361,7 @@ export function addSnowCover(material, opts = {}) {
           #endif
           vec3 snowCol = snowColour(sp, n);
           normal = normalize(mix(normal, SNOW_NORMAL, 0.6 * s * smoothstep(0.0, 0.08, snowHere)));
+          ${roofs ? ROOF_SNOW : ''}
           #endif
           // A mountain snow line can be active while the valley is dry.
           // The upward-facing bonus alone must never whiten a summer tree.
@@ -369,7 +374,7 @@ export function addSnowCover(material, opts = {}) {
       '#include <opaque_fragment>', `${SNOW_LIGHT}\n${sparkle ? GLINT_LIGHT : ''}\n#include <opaque_fragment>`);
   };
   const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|snow${flat}|${amount}|${strength}|${foliage}|${sparkle}`;
+  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|snow${flat}|${amount}|${strength}|${foliage}|${sparkle}|${roofs}`;
   material.needsUpdate = true;
   return material;
 }

@@ -37,6 +37,14 @@ export function controlFlowText(ac) {
   return labels.join('  ') + ` m/s  LOAD ${Math.round(100 * load)}%`;
 }
 
+/**
+ * Letter height (px) of the readings in an analog picture: about 14 rows down
+ * it, like a real flight controller's, so its few lines can carry them.
+ */
+export function analogLetters(w, h) {
+  return Math.max(18, Math.min(h / 14, w / 17, 64));
+}
+
 export class OSD {
   constructor(canvas) {
     this.canvas = canvas;
@@ -84,12 +92,13 @@ export class OSD {
       this.#alerts(aircraft, info, mode === 'fpv');
       return;
     }
+    const analog = mode === 'fpv' && info.video?.system === VIDEO_SYSTEMS.analog;
     if (aircraft.damageLabel && !aircraft.crashed) {
-      this.#message(`DAMAGE · ${aircraft.damageLabel}`, this.h * 0.72, 14);
+      this.#message(`DAMAGE · ${aircraft.damageLabel}`, this.h * 0.72, analog ? analogLetters(this.w, this.h) * 0.8 : 14);
     }
     if (mode === 'fpv') this.#fpv(aircraft, info);
     else this.#los(aircraft, info);
-    if (info.wind && mode === 'fpv') {
+    if (info.wind && mode === 'fpv' && !analog) {
       this.#text(`WIND ${info.wind.speed.toFixed(1)}`, 12, this.h / 2 + 24, 'left', 13);
       this.#text(`GUST ${info.wind.disturbance.toFixed(1)} m/s`, 12, this.h / 2 + 41, 'left', 13);
     }
@@ -100,7 +109,7 @@ export class OSD {
     const reset = info.touch ? 'tap RESET' : 'press R to reset';
     if (fpv) {
       const s = Math.min(1.4, Math.max(0.8, this.h / 720));
-      const fs = 18 * s * 1.3;
+      const fs = info.video?.system === VIDEO_SYSTEMS.analog ? analogLetters(this.w, this.h) * 1.1 : 18 * s * 1.3;
       const y = this.h / 2 - 60 * s;
       // (Digital goggles say when the picture is stuck or gone.)
       if (info.video?.noPicture) this.#message('NO VIDEO SIGNAL', y - fs * 1.6, fs);
@@ -150,8 +159,10 @@ export class OSD {
     ctx.font = `bold ${size}px "Consolas", "Courier New", monospace`;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+    // (Bold: a heavy black outline, to show on any picture however coarse.)
+    ctx.lineWidth = this.bold ? size * 0.26 : 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = this.bold ? '#000' : 'rgba(0,0,0,0.9)';
     ctx.strokeText(str, x, y);
     ctx.fillStyle = colour;
     ctx.fillText(str, x, y);
@@ -170,9 +181,9 @@ export class OSD {
     const { w, h } = this;
     // Analog: big letters, as the real ones are, to survive its few lines.
     const analog = info.video?.system === VIDEO_SYSTEMS.analog;
-    const s = Math.min(1.4, Math.max(0.8, h / 720)) * (analog ? 1.35 : 1);
-    const fs = 18 * s;
-    const pad = 28 * s;
+    const s = Math.min(1.4, Math.max(0.8, h / 720)) * (analog ? 1.6 : 1);
+    const fs = analog ? analogLetters(w, h) : 18 * s;
+    const pad = analog ? fs * 0.8 : 28 * s;
     // Touch screens: keep clear of the button bar on top and the sticks below.
     const top = pad + (info.touch ? 40 : 0);
     const att = ac.attitude();
@@ -181,9 +192,23 @@ export class OSD {
     const video = info.video;
     if (analog) {
       const e = EFFECTS.analog(video.snr);
-      ctx.globalAlpha = Math.max(0, 1 - 0.35 * e.sparkle * Math.random() - e.gone);
+      ctx.globalAlpha = Math.max(0, 1 - 0.2 * e.sparkle * Math.random() - e.gone);
+      this.bold = true;
       ctx.translate(e.tear * 40 * (Math.random() - 0.5), 0);
     }
+
+    // (Analog: outlined in black, or they'd vanish against a bright sky.)
+    const line = () => {
+      if (analog) {
+        const [colour, width] = [ctx.strokeStyle, ctx.lineWidth];
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = width * 2.2;
+        ctx.stroke();
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = width;
+      }
+      ctx.stroke();
+    };
 
     // Artificial horizon, scaled to match the real horizon for this FOV.
     const ppr = h / 2 / Math.tan(((info.vfov || 60) * Math.PI) / 360); // px per radian (small-angle)
@@ -191,7 +216,7 @@ export class OSD {
     ctx.translate(w / 2, h / 2);
     ctx.rotate(-att.roll);
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = analog ? Math.min(w, h) / 180 : 2;
     ctx.shadowColor = 'black';
     ctx.shadowBlur = 3;
     for (const deg of [-20, -10, 0, 10, 20]) {
@@ -203,13 +228,13 @@ export class OSD {
       ctx.lineTo(-gap, y);
       ctx.moveTo(gap, y);
       ctx.lineTo(len, y);
-      ctx.stroke();
+      line();
     }
     ctx.restore();
 
     // Crosshair
     ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = analog ? Math.min(w, h) / 180 : 2;
     ctx.beginPath();
     ctx.moveTo(w / 2 - 22 * s, h / 2);
     ctx.lineTo(w / 2 - 8 * s, h / 2);
@@ -217,7 +242,17 @@ export class OSD {
     ctx.lineTo(w / 2 + 22 * s, h / 2);
     ctx.moveTo(w / 2, h / 2 - 8 * s);
     ctx.lineTo(w / 2, h / 2 - 2 * s);
-    ctx.stroke();
+    line();
+
+    if (analog) {
+      this.#analogReadings(ac, info, { fs, pad, top, att });
+      this.bold = false;
+      ctx.globalAlpha = 1;
+      this.#coarsen();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.#alerts(ac, info, true);
+      return;
+    }
 
     const v = ac.battery.voltage;
     const cells = ac.def.battery.cells;
@@ -254,7 +289,69 @@ export class OSD {
 
     if (this.air != null) this.#text(`AIR ${signed(this.air)} m/s`, w - pad, h / 2 + fs * 2.5, 'right', fs * 0.8);
 
-    // Home arrow and distance
+    const dist = this.#home(ac, info, att, w / 2, h - pad * 2.2, s);
+    this.#text(`H ${Math.round(dist)}m`, w / 2, h - pad, 'center', fs * 0.9);
+
+    const thrY = info.touch ? h / 2 - fs * 1.4 : h - pad; // above the speed, clear of the left stick
+    this.#text(`THR ${Math.round(ac.controls.throttle * 100)}%`, pad, thrY, 'left', info.touch ? fs * 0.85 : fs);
+    const hdg = ((90 + (att.heading * 180) / Math.PI) % 360 + 360) % 360; // compass, north = -z
+    this.#text(`${String(Math.round(hdg) % 360).padStart(3, '0')}°`, w / 2, top, 'center', fs);
+    this.#text(info.flaps ? `${info.assist}  ${info.flaps}` : info.assist, pad, top + fs * 2.5, 'left', fs * 0.85);
+    if (info.assistFlash) this.#text(`ASSIST: ${info.assist}`, w / 2, h / 2 + 70 * s, 'center', fs * 1.2);
+    this.#alerts(ac, info, true);
+  }
+
+  /** The analog picture's readings: fewer, big, one to a row. */
+  #analogReadings(ac, info, { fs, pad, top, att }) {
+    const { w, h } = this;
+    const step = fs * 1.2;
+    const small = fs * 0.72;
+    const { battery, def } = ac;
+    const { rssi } = info.video;
+    const amber = '#ffba55';
+
+    // Down the left: battery, mode, then whatever extras are switched on.
+    let y = top;
+    const low = battery.voltage / def.battery.cells < 3.5;
+    this.#text(`${battery.voltage.toFixed(1)}V`, pad, y, 'left', fs, low ? amber : undefined);
+    this.#text(`${Math.round(battery.used)}mAh`, pad, (y += step), 'left', fs);
+    this.#text(`${battery.current.toFixed(1)}A`, pad, (y += step), 'left', fs);
+    this.#text(info.flaps ? `${info.assist} ${info.flaps}` : info.assist, pad, (y += step), 'left', small);
+    const next = () => (y += small * 1.3);
+    if (info.stall) this.#stall(info.stall, pad, next(), small);
+    if (info.showLoads) this.#loads(ac.loads, pad, next(), Math.min(small, (w - 2 * pad) / (0.61 * 31)));
+    if (info.showPower) this.#power(ac, pad, next(), small);
+    if (info.showControlFlow) this.#controlFlow(ac, pad, next(), small);
+    if (info.wind) this.#text(`WIND ${info.wind.speed.toFixed(1)} GUST ${info.wind.disturbance.toFixed(1)}`, pad, next(), 'left', small);
+    // (Speed at the middle of the picture, or below those if they reach it.)
+    this.#text(`${Math.round(ac.airspeed * 3.6)}km/h`, pad, Math.max(h / 2, y + step), 'left', fs);
+
+    // Down the right: time, signal, (throttle,) then height and climb.
+    const t = this.flightTime;
+    y = top;
+    this.#text(`${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`, w - pad, y, 'right', fs);
+    this.#text(`RSSI ${rssi}`, w - pad, (y += step), 'right', fs, rssi < 25 ? amber : undefined);
+    const throttle = `THR ${Math.round(ac.controls.throttle * 100)}%`;
+    if (info.touch) this.#text(throttle, w - pad, (y += step), 'right', fs); // (clear of the sticks)
+    else this.#text(throttle, pad, h - pad, 'left', fs);
+    y = Math.max(h / 2, y + step);
+    this.#text(`${Math.round(ac.position.y)}m`, w - pad, y, 'right', fs);
+    this.#text(`${signed(ac.velocity.y)}m/s`, w - pad, (y += step), 'right', small);
+    if (this.air != null) this.#text(`AIR ${signed(this.air)}`, w - pad, (y += small * 1.3), 'right', small);
+
+    // Up the middle: heading, warnings, the way home.
+    const hdg = ((90 + (att.heading * 180) / Math.PI) % 360 + 360) % 360; // compass, north = -z
+    this.#text(`${String(Math.round(hdg) % 360).padStart(3, '0')}°`, w / 2, top, 'center', fs);
+    const warning = batteryWarning(ac) || (low && Math.floor(performance.now() / 400) % 2 ? 'LOW BATTERY' : '');
+    if (warning) this.#text(warning, w / 2, h * 0.64, 'center', fs);
+    const dist = this.#home(ac, info, att, w / 2, h - pad - fs * 1.15, fs / 18);
+    this.#text(`H ${Math.round(dist)}m`, w / 2, h - pad, 'center', fs);
+    if (info.assistFlash) this.#text(info.assist, w / 2, h / 2 + fs * 1.5, 'center', fs);
+  }
+
+  /** The arrow home at x, y (up: straight ahead). @returns how far it is (m) */
+  #home(ac, info, att, x, y, s) {
+    const { ctx } = this;
     const dx = info.home.x - ac.position.x;
     const dz = info.home.z - ac.position.z;
     const dist = Math.hypot(dx, dz);
@@ -262,7 +359,7 @@ export class OSD {
     // Arrow up = home straight ahead; heading/bearing share the x→z angle convention.
     const rel = bearing - att.heading - Math.PI / 2;
     ctx.save();
-    ctx.translate(w / 2, h - pad * 2.2);
+    ctx.translate(x, y);
     ctx.rotate(rel);
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = '#000';
@@ -276,26 +373,17 @@ export class OSD {
     ctx.stroke();
     ctx.fill();
     ctx.restore();
-    this.#text(`H ${Math.round(dist)}m`, w / 2, h - pad, 'center', fs * 0.9);
-
-    const thrY = info.touch ? h / 2 - fs * 1.4 : h - pad; // above the speed, clear of the left stick
-    this.#text(`THR ${Math.round(ac.controls.throttle * 100)}%`, pad, thrY, 'left', info.touch ? fs * 0.85 : fs);
-    const hdg = ((90 + (att.heading * 180) / Math.PI) % 360 + 360) % 360; // compass, north = -z
-    this.#text(`${String(Math.round(hdg) % 360).padStart(3, '0')}°`, w / 2, top, 'center', fs);
-    this.#text(info.flaps ? `${info.assist}  ${info.flaps}` : info.assist, pad, top + fs * 2.5, 'left', fs * 0.85);
-    if (info.assistFlash) this.#text(`ASSIST: ${info.assist}`, w / 2, h / 2 + 70 * s, 'center', fs * 1.2);
-    ctx.globalAlpha = 1;
-    if (analog) this.#coarsen();
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.#alerts(ac, info, true);
+    return dist;
   }
 
   /** Redraw what's on the overlay as coarsely as an analog picture shows it. */
   #coarsen() {
     const { ctx, canvas } = this;
     const low = (this.low ??= document.createElement('canvas'));
-    const lines = 320;
-    const across = Math.max(1, Math.round((lines * canvas.width) / canvas.height * 0.85));
+    // (Across the picture's short side: upright phones too.)
+    const k = 400 / Math.min(canvas.width, canvas.height);
+    const lines = Math.round(canvas.height * k);
+    const across = Math.max(1, Math.round(canvas.width * k * 0.85));
     if (low.width !== across || low.height !== lines) {
       low.width = across;
       low.height = lines;
