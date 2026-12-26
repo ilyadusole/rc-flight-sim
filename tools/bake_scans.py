@@ -8,7 +8,7 @@ average (half brightness = the average), with the broad light and dark patches
 taken out. So the game's own tints still say what colour a wall is, a wall far
 away looks as it did, and nothing stands out where the picture repeats.
 
-    python3 tools/bake_scans.py <folder for the downloads>
+    python3 tools/bake_scans.py <folder for the downloads> [names, if not all]
 
 Needs numpy, scipy and Pillow.
 """
@@ -33,6 +33,10 @@ SCANS = {
     'gravel': ('gravel_floor_02', 0.06, 0.8, 45),
     'bark': ('bark_brown_02', 0.12, 0.25, 50),
     'planks': ('wood_planks_grey', 0.2, 0.35, 60),
+    # Alpine ground: turf underfoot, a mountainside from the air, a stony track.
+    'sward': ('leafy_grass', 0.1, 0.8, 11),
+    'meadow': ('aerial_grass_rock', 0.2, 0.9, 12),
+    'trail': ('rocky_trail', 0.12, 0.7, 13),
 }
 SIZE = 512
 OUT = Path(__file__).resolve().parent.parent / 'src/world/scans'
@@ -78,5 +82,5 @@ if __name__ == '__main__':
     folder.mkdir(parents=True, exist_ok=True)
     OUT.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
-        for line in pool.map(lambda n: bake(n, folder), SCANS):
+        for line in pool.map(lambda n: bake(n, folder), sys.argv[2:] or SCANS):
             print(line)

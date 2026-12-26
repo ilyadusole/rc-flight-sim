@@ -20,6 +20,8 @@ import { WASH_GLSL, washUniforms } from './grassWash.js';
 import { RUNWAY } from '../sim/terrain.js';
 import { LOCATION, clubAngle } from '../sim/location.js';
 import { LAKE_GLSL } from '../sim/lake.js';
+import { alpineGround } from './alpine.js';
+import { SCAN, SCAN_GLSL, scanUniform } from './scans.js';
 
 const FIELD = { x: 0, z: -40, r: 260 };
 
@@ -205,11 +207,16 @@ function vec2s(pts) {
  * @param {{ lakeBed?: boolean, riverBed?: boolean }} [opts]  the lake's or the
  *   river's (src/world/river.js) bed and banks (a fine
  *   mesh: src/world/water.js) rather than the terrain grid, which leaves
- *   them out (src/sim/lake.js)
+ *   them out (src/sim/lake.js). `alpine`: mountain meadow where the site
+ *   has it (alpine.js; with addTurfRelief, whose texture it reads)
  */
 export function addGroundDetail(material, opts = {}) {
   const lakeBed = !!opts.lakeBed;
   const river = riverGround(!!opts.riverBed);
+  // (The ski slopes' own maps leave no room for one more texture: there the
+  // blades come from the scan of short turf, which is what grows there.)
+  const alpine = opts.alpine ? alpineGround() : null;
+  const scanned = alpine && LOCATION.data?.ski;
   const prev = material.onBeforeCompile;
   const real = realGround();
   const track = vec2s(TRACK);
@@ -218,8 +225,9 @@ export function addGroundDetail(material, opts = {}) {
     prev?.(shader, renderer);
     Object.assign(shader.uniforms, groundUniforms, washUniforms, floorUniforms);
     Object.assign(shader.uniforms, contactUniforms);
-    shader.uniforms.grassFine = { value: grassFineTexture() };
-    shader.uniforms.grassFineMean = { value: fineMean.x };
+    if (alpine) shader.uniforms.scans = scanUniform();
+    if (!scanned) shader.uniforms.grassFine = { value: grassFineTexture() };
+    shader.uniforms.grassFineMean = { value: scanned ? 0.5 : fineMean.x };
     if (real) {
       shader.uniforms.groundMap = { value: real.tex };
       shader.uniforms.groundOrigin = { value: real.origin };
@@ -239,7 +247,7 @@ export function addGroundDetail(material, opts = {}) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGroundWorld;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGroundWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${GLSL}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\nuniform sampler2D grassFine;\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
+      .replace('#include <common>', `#include <common>\n${GLSL}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec2 p = vGroundWorld.xz;
 #ifdef HAS_LAKE
@@ -295,7 +303,7 @@ export function addGroundDetail(material, opts = {}) {
         // mowing pattern, and the rest of the field is longer and browner.
         float onField = 1.0 - smoothstep(0.0, 8.0, ${fieldDist()});
 ${mownGlsl()}
-        site = mix(site, g, max(mown, onField * 0.9));
+        ${scanned ? '' : 'site = mix(site, g, max(mown, onField * 0.9));'}
 #ifdef FAR_GROUND
         // Beyond it, the coarser map of the country round about.
         vec2 fuv = (p - farOrigin) / farSize;
@@ -356,8 +364,10 @@ ${mownGlsl()}
         g = mix(g, gravel, 1.0 - smoothstep(0.0, 0.8, dPark));
 #endif
 
+        float alpK = 0.0, alpMeadow = 0.0; // how alpine, and mountain meadow
+        ${alpine ?? ''}
         // The season: on green (grassy) ground only, not roads and paths.
-        float grassy = smoothstep(0.0, 0.06, g.g - max(g.r, g.b));
+        float grassy = max(smoothstep(0.0, 0.06, g.g - max(g.r, g.b)), alpMeadow);
         // Soil moisture varies in broad swathes with smaller worn patches.
         // Anchor these to the field so they stay put as the camera moves.
         if (grassy > 0.0) {
@@ -376,7 +386,7 @@ ${mownGlsl()}
           vec3 turf = mix(meadow, lawn, mown);
           turf *= 1.14 - 0.29 * damp;
           turf = mix(turf, vec3(2.25, 1.25, 1.45), thatch * (0.88 - 0.48 * mown));
-          g *= mix(vec3(1.0), turf, grassy * (1.0 - smoothstep(220.0, 480.0, rField)));
+          g *= mix(vec3(1.0), turf, grassy * (1.0 - alpK) * (1.0 - smoothstep(220.0, 480.0, rField)));
         }
         // Close up: blades (grassFineTexture) at two scales and angles, and
         // tufts, fading out with distance (where they'd only shimmer). Longer
@@ -391,12 +401,12 @@ ${mownGlsl()}
             vec3 wake = grassWash(vGroundWorld);
             vec2 bladeP = p - wake.xy * (0.018 + 0.055 * len);
             vec2 r1 = vec2(bladeP.x * 0.94 - bladeP.y * 0.34, bladeP.x * 0.34 + bladeP.y * 0.94);
-            vec3 b1 = texture2D(grassFine, r1 / 0.9).rgb;
-            vec3 b2 = texture2D(grassFine, vec2(bladeP.y, -bladeP.x) / 0.37 + 0.31).rgb;
+            vec3 b1 = BLADES(r1 / 0.9).rgb;
+            vec3 b2 = BLADES(vec2(bladeP.y, -bladeP.x) / 0.37 + 0.31).rgb;
             vec3 blades = mix(b1, b2, 0.4) / grassFineMean; // (1 on average)
             // Long grass: big coarse blades and deep tufts with shadowed
             // hollows between them.
-            vec3 b3 = texture2D(grassFine, vec2(bladeP.x * 0.6 + bladeP.y * 0.8, -bladeP.x * 0.8 + bladeP.y * 0.6) / 2.6 + 0.17).rgb / grassFineMean;
+            vec3 b3 = BLADES(vec2(bladeP.x * 0.6 + bladeP.y * 0.8, -bladeP.x * 0.8 + bladeP.y * 0.6) / 2.6 + 0.17).rgb / grassFineMean;
             blades = mix(blades, mix(blades, b3, 0.6), len);
             vec3 contrast = mix(vec3(0.85), vec3(1.25), len);
             blades = 1.0 + (blades - 1.0) * contrast;
@@ -415,7 +425,7 @@ ${mownGlsl()}
           // patches holding a little green.)
           vec3 straw = vec3(1.55, 1.3, 0.72) * lumG * 1.45;
           float patchy = 0.85 + 0.3 * gNoise(p / 9.0);
-          g = mix(g, straw, clamp(uGrassDry * (1.15 - mown * 0.2) * patchy, 0.0, 1.0) * grassy);
+          g = mix(g, straw, clamp(uGrassDry * (1.15 - mown * 0.2) * (1.0 - 0.7 * alpK) * patchy, 0.0, 1.0) * grassy);
         }
 #ifdef HAS_LAKE
         {
@@ -439,6 +449,7 @@ ${mownGlsl()}
           float traffic = 1.0 - smoothstep(0.0, 10.0, max(dRunway, 0.0));
           float wear = smoothstep(0.62, 0.85, scuff + 0.08 * traffic) * traffic * 0.74;
           vec3 soil = vec3(0.205, 0.125, 0.061) * (0.65 + grit * 0.7);
+          wear *= 1.0 - 0.75 * alpK;
           g = mix(g, soil, wear * mown * grassy);
         }
         // Diffuse skylight under tree crowns, independent of sun angle.
@@ -455,7 +466,7 @@ ${mownGlsl()}
         #include <opaque_fragment>`);
   };
   const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|groundDetail${real ? '|real' : ''}${real?.far ? '|far' : ''}${LOCATION.data?.trueColour ? '|true' : ''}${lakeBed ? '|lakeBed' : ''}${river ? (opts.riverBed ? '|riverBed' : '|river') : ''}`;
+  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|groundDetail${alpine ? '|alpine' : ''}${real ? '|real' : ''}${real?.far ? '|far' : ''}${LOCATION.data?.trueColour ? '|true' : ''}${lakeBed ? '|lakeBed' : ''}${river ? (opts.riverBed ? '|riverBed' : '|river') : ''}`;
   material.needsUpdate = true;
   return material;
 }

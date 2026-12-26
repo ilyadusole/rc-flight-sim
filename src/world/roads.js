@@ -8,6 +8,7 @@
 // distance. All in one mesh, the lesser roads first, so that a main road
 // runs unbroken across the ones that join it.
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshLambertMaterial, Vector3 } from 'three';
+import { LOCATION } from '../sim/location.js';
 import { TERRAIN_SEGMENTS, gridCoordinate, gridIndex, heightAt } from '../sim/terrain.js';
 import { addCloudShadows } from './clouds.js';
 import { addSnowCover, FIELD_SNOW } from './snow.js';
@@ -146,6 +147,8 @@ const SURFACE = /* glsl */ `
     // that where the picture repeats doesn't show on a long track.)
     vec2 gx = dFdx(p), gy = dFdy(p), tarSlope = vec2(0.0), chipSlope = vec2(0.0), turnedSlope;
     vec3 tar = vec3(1.0), chips = vec3(1.0);
+    vec4 stony = vec4(1.0, 1.0, 1.0, 0.5);
+    vec2 stonySlope = vec2(0.0);
     if ((kind > 2.5 && kind < 4.5) || (kind > 5.5 && kind < 6.5) || kind > 9.5) {
       tar = scanAt(p / 2.1, SCAN_ASPHALT, gx / 2.1, gy / 2.1, tarSlope).rgb;
     }
@@ -156,7 +159,11 @@ const SURFACE = /* glsl */ `
       float which = smoothstep(0.4, 0.6, n2);
       chips = mix(chips, turned, which);
       chipSlope = mix(chipSlope, turnedSlope * turn, which);
+      // Bigger stones, set in the fines: a track's middle and sides.
+      if (kind < 2.5) stony = scanAt(turn * p / 1.9 + 0.4, SCAN_TRAIL, turn * gx / 1.9, turn * gy / 1.9, stonySlope);
+      stonySlope = stonySlope * turn;
     }
+    float coarse = 0.0; // how much of the bigger stones shows
     float loose = kind > 2.5 && !(kind > 4.5 && kind < 5.5) && !(kind > 6.5 && kind < 7.5) ? 0.0 : 1.0; // gravel here, not tarmac
     // Ragged edges, sharp close up and a pixel wide far off.
     float rag = 0.16 * (n1 - 0.5) + 0.12 * (n2 - 0.5);
@@ -239,21 +246,53 @@ const SURFACE = /* glsl */ `
       alpha = 1.0 - edge * smoothstep(0.05, 0.55, a - hw + 1.6 * rag + 0.1);
     } else if (kind > 1.5) {
       // A gravel track: two bare wheel tracks, grass between them.
-      float wheel = 1.0 - smoothstep(0.3, 0.62, abs(a - 0.78) + rag);
-      col = mix(gravel, earth, 0.35 * n3 + 0.15) * (1.0 + 0.12 * wheel);
-      float grown = (1.0 - smoothstep(0.1, 0.42, a + rag)) * smoothstep(0.25, 0.6, n2 * 0.6 + n3 * 0.5);
-      alpha = (1.0 - smoothstep(hw - 0.3 - soft, hw + 0.25 + soft, a + 1.8 * rag)) * (1.0 - 0.85 * grown);
+      // The wheels wander a little, grind the stones fine and pale, and leave
+      // potholes; coarse stones are thrown to the middle and the sides, and
+      // rain washes the odd channel across.
+      float sway = 0.22 * (rdNoise(vec2(s / 17.0, 5.0)) - 0.5);
+      float at = abs(u + sway);
+      float wheel = 1.0 - smoothstep(0.24, 0.6, abs(at - 0.78) + 0.7 * rag);
+      float ragged = a + 1.5 * rag + 0.35 * (n3 - 0.5);
+      coarse = clamp((1.0 - wheel) * (0.55 + 0.7 * n2) + 0.25 * n3 + 0.6 * smoothstep(hw - 0.6, hw, ragged), 0.0, 1.0);
+      vec3 fines = vec3(0.385, 0.36, 0.312) * (0.84 + 0.2 * n2 + 0.1 * n3) * chips;
+      vec3 rubble = vec3(0.30, 0.278, 0.24) * (0.8 + 0.3 * n1) * stony.rgb;
+      col = mix(fines, rubble, coarse);
+      col = mix(col, earth * 1.25, 0.42 * smoothstep(0.5, 0.75, n3 * 0.7 + n2 * 0.3) + 0.12);
+      col *= 1.0 + 0.1 * wheel;
+      // Potholes: shallow, darker, damp in the bottom.
+      vec2 cell = vec2(floor(s / 3.1), step(0.0, u));
+      vec2 hole = vec2(fract(s / 3.1) * 3.1 - 0.7 - 1.7 * rdHash(cell + 3.0), at - 0.78 + 0.2 * (rdHash(cell + 9.0) - 0.5));
+      float pit = 1.0 - smoothstep(0.55, 1.0, length(hole / vec2(0.42, 0.26)) + 1.3 * (n1 - 0.5) + 0.7 * (n2 - 0.5));
+      pit *= step(0.62, rdHash(cell));
+      col *= 1.0 - 0.15 * pit;
+      // Channels washed across it, every now and then.
+      float wash = 1.0 - smoothstep(0.03, 0.2 + py, abs(fract(s / 23.0 + 0.03 * u + 0.012 * n1) - 0.5) * 23.0);
+      col = mix(col, rubble * 0.72, 0.7 * wash * (1.0 - smoothstep(0.1, 0.6, py)));
+      coarse = max(coarse, 0.8 * wash);
+      // Grass down the middle, in tufts, and creeping in from the sides.
+      float tuft = n2 * 0.45 + n3 * 0.35 + 0.3 * n1;
+      float grown = (1.0 - smoothstep(0.12, 0.44, at + rag)) * smoothstep(0.42, 0.62, tuft);
+      // (The stones at the edge stand out of the grass.)
+      float edge = ragged - 0.45 * close * (stony.a - 0.5);
+      alpha = (1.0 - smoothstep(hw - 0.35 - soft, hw + 0.05 + soft, edge)) * (1.0 - 0.9 * grown);
+      // A thin scatter of gravel in the grass beyond.
+      alpha = max(alpha, 0.55 * close * smoothstep(0.58, 0.75, stony.a) * (1.0 - smoothstep(hw - 0.2, hw + 0.62, ragged)));
     } else if (kind > 0.5) {
       // Ruts worn across a meadow.
       float wheel = 1.0 - smoothstep(0.16, 0.42 + soft, abs(a - 0.78) + 1.2 * rag);
       col = earth;
       alpha = wheel * (0.45 + 0.5 * smoothstep(0.3, 0.7, n2));
     } else {
-      col = mix(earth, gravel, 0.4);
-      alpha = (1.0 - smoothstep(hw - 0.3 - soft, hw + 0.1 + soft, a + 1.5 * rag)) * (0.6 + 0.4 * n2);
+      // A footpath: earth trodden hard, stones and roots standing out of it,
+      // wider and narrower as it goes.
+      float narrow = 0.3 * (rdNoise(vec2(s / 6.0, 2.0)) - 0.4);
+      coarse = clamp(0.35 + 0.8 * (n2 - 0.35), 0.0, 1.0);
+      col = mix(mix(earth, gravel, 0.35), vec3(0.265, 0.235, 0.19) * stony.rgb, coarse);
+      col *= 0.88 + 0.24 * n3;
+      alpha = (1.0 - smoothstep(hw - 0.3 - soft, hw + 0.05 + soft, a + 1.5 * rag + narrow - 0.3 * close * (stony.a - 0.5))) * (0.7 + 0.3 * n2);
     }
     diffuseColor.rgb = col;
-    rdTilt = clamp(mix(tarSlope * 0.0025, chipSlope * (kind > 0.5 && kind < 1.5 ? 0.004 : 0.011), loose), -0.8, 0.8);
+    rdTilt = clamp(mix(tarSlope * 0.0025, mix(chipSlope * (kind > 0.5 && kind < 1.5 ? 0.004 : 0.011), stonySlope * 0.03, coarse), loose), -0.8, 0.8);
     diffuseColor.a = alpha;
   }`;
 
@@ -358,20 +397,26 @@ function roadMaterial() {
         }
         #define SCAN_ASPHALT ${SCAN.asphalt}.0
         #define SCAN_GRAVEL ${SCAN.gravel}.0
+        #define SCAN_TRAIL ${SCAN.trail}.0
         ${SCAN_GLSL}
         vec2 rdTilt = vec2(0.0);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = scanTilt(normal, viewMatrix[0].xyz, viewMatrix[2].xyz, rdTilt, 1.0);`)
       .replace('#include <map_fragment>', SURFACE);
   };
-  mat.customProgramCacheKey = () => 'roads';
+  mat.customProgramCacheKey = () => (LOCATION.data?.ski ? 'roads|ski' : 'roads');
   const snowy = addSnowCover(addCloudShadows(mat), { sparkle: true });
   const lying = snowy.onBeforeCompile;
   snowy.onBeforeCompile = (shader, renderer) => {
     lying(shader, renderer);
     if (!shader.fragmentShader.includes(FIELD_SNOW)) throw new Error('roads: the snow shader has changed');
     shader.fragmentShader = shader.fragmentShader
-      .replace(FIELD_SNOW, () => `float rdDepth = 0.0;\n${WORN_SNOW}\n${FIELD_SNOW}\n${RUTS}`);
+      .replace(FIELD_SNOW, () => (LOCATION.data?.ski ? '' : `float rdDepth = 0.0;\n${WORN_SNOW}\n${FIELD_SNOW}\n${RUTS}`));
+    // (On the ski slopes nobody drives in the winter: they lie under the snow
+    // of the pistes, which is the ground's to draw.)
+    if (LOCATION.data?.ski) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= 1.0 - snowMask;\n#include <opaque_fragment>');
+    }
   };
   return addLandingShadows(snowy);
 }

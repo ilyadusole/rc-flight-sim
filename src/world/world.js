@@ -5,6 +5,7 @@ import { updateGrassWind } from './grassWind.js';
 import { bakeContacts } from './contacts.js';
 import { addTurfRelief } from './relief.js';
 import { Meadow } from './meadow.js';
+import { AlpineScatter } from './alpine.js';
 import { Woodland } from './woodland.js';
 import { addBark } from './bark.js';
 import { setScanDetail } from './scans.js';
@@ -960,13 +961,16 @@ export class World {
     const tex = grassTexture();
     tex.repeat.set(size / 6, size / 6);
     // Matte (no plastic sheen).
-    const mat = addSnowCover(addCloudShadows(addTurfRelief(addGroundDetail(new MeshLambertMaterial({ map: tex, vertexColors: true })))), { sparkle: true });
+    const mat = addSnowCover(addCloudShadows(addTurfRelief(addGroundDetail(new MeshLambertMaterial({ map: tex, vertexColors: true }), { alpine: true }))), { sparkle: true });
     if (LOCATION.data?.ski) {
       slopeSurface(mat, LOCATION.data.ski, LOCATION.data.size / 2, this.quality === QUALITY.low ? 1 : this.quality === QUALITY.medium ? 2 : 4);
       this.liftTime = 0;
       this.ski = skiArea(LOCATION.data.ski, this.obstacles.lifts);
       this.scene.add(this.ski);
       this.builtScenery.push(this.ski);
+      this.alpine = new AlpineScatter(this.quality === QUALITY.low ? 45 : this.quality === QUALITY.medium ? 80 : 120, this.obstacles.buildings);
+      this.scene.add(this.alpine.group);
+      this.builtScenery.push(this.alpine.group);
     }
     const ground = new Mesh(geo, addLandingShadows(mat));
     ground.receiveShadow = true;
@@ -1585,6 +1589,7 @@ export class World {
     if (!this.googleMode) {
       this.woodland.update(camPos);
       this.meadow?.update(camPos, camera);
+      this.alpine?.update(camPos);
     }
     // Focal length relative to a 45° vertical field of view.
     const zoom = camera?.isPerspectiveCamera ? camera.projectionMatrix.elements[5] * Math.tan(Math.PI / 8) : 1;

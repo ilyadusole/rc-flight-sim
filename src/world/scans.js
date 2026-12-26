@@ -15,6 +15,9 @@ const FILES = {
   gravel: new URL('./scans/gravel.webp', import.meta.url).href,
   bark: new URL('./scans/bark.webp', import.meta.url).href,
   planks: new URL('./scans/planks.webp', import.meta.url).href,
+  sward: new URL('./scans/sward.webp', import.meta.url).href, // short alpine turf, 2 m
+  meadow: new URL('./scans/meadow.webp', import.meta.url).href, // a mountain meadow from the air, 15 m
+  trail: new URL('./scans/trail.webp', import.meta.url).href, // a stony mountain track, 2 m
 };
 const names = Object.keys(FILES);
 /** Each scan's layer in the texture. */
