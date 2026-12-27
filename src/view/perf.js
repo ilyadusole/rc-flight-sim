@@ -69,10 +69,15 @@ export function partOf(object, parts) {
   return 'Everything else';
 }
 
-/** What's holding the frame rate back (times in ms; `gpu` null where it can't be measured). */
-export function heldBackBy({ frame, cpu, gpu }) {
+/**
+ * What's holding the frame rate back (times in ms; `gpu` null where it can't be
+ * measured; `limit`: the frame rate limit, 0 for none).
+ */
+export function heldBackBy({ frame, cpu, gpu, limit = 0, vsync = true }) {
+  if (limit && frame > 960 / limit && frame < 1060 / limit) return `your frame rate limit (${limit})`;
   if (gpu != null && gpu > cpu && gpu > frame * 0.75) return 'the graphics card';
   if (cpu > frame * 0.75) return 'the processor';
+  if (!vsync) return gpu == null ? 'the graphics card, or the browser' : 'neither alone (the browser, or both together)';
   if (gpu == null && frame < 1000 / 55) return 'nothing, if the screen shows 60 frames a second';
   if (gpu == null) return 'the graphics card, or the screen\'s own rate';
   return frame > 1000 / 55 ? 'neither alone (the browser, or both together)' : 'nothing: as fast as the screen';
@@ -85,6 +90,8 @@ export class Perf {
   /** @param {import('three').WebGLRenderer} renderer @param {import('../world/world.js').World} world */
   constructor(renderer, world) {
     this.renderer = renderer;
+    this.limit = 0;
+    this.vsync = true;
     this.world = world;
     this.gl = renderer.getContext();
     this.mode = 'off'; // 'off' | 'times' | 'parts'
@@ -331,7 +338,7 @@ export class Perf {
     return [
       `${Math.round(1000 / s.frame)} fps · ${ms(s.frame)} ms a frame (worst ${ms(s.worst)})`,
       `Processor ${ms(s.busy)} ms · Graphics card ${gpu == null ? 'not measurable in this browser' : `${ms(gpu)} ms`}`,
-      `Held back by ${heldBackBy({ frame: s.frame, cpu: s.busy, gpu })}`,
+      `Held back by ${heldBackBy({ frame: s.frame, cpu: s.busy, gpu, limit: this.limit, vsync: this.vsync })}`,
       `${width}×${height} pixels · ${count(s.draws)} draws · ${count(s.triangles)} triangles`,
       `Trees and bushes: ${t.leafy} leafy, ${t.pictures} pictures`,
       this.card,

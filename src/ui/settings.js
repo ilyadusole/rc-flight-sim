@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   pilotZ: 0,
   // Graphics (src/world/quality.js); blank = chosen for the device on first run
   graphics: '',          // 'low' | 'medium' | 'high'
+  fpsLimit: 0,           // frames a second at most; 0 = no limit (src/view/pacer.js)
+  vsync: true,           // draw in step with the screen's refreshes
   viewDistance: '',      // metres as a string, '0' = unlimited
   grassDistance: 'auto', // follows graphics quality until overridden
   treeStyle: 'fluffy',

@@ -1,4 +1,5 @@
 // Settings / setup panel (plain DOM).
+import { FPS_LIMITS, limitStep } from '../view/pacer.js';
 import { canFullscreen, isFullscreen, toggleFullscreen } from './fullscreen.js';
 import { cloudSettingKey } from './settings.js';
 import { CLOUD_TYPES } from '../world/clouds.js';
@@ -72,6 +73,22 @@ export class Panel {
       },
     });
     return el('label', { class: 'row' }, el('span', { class: 'lbl' }, label), input, out);
+  }
+
+  #fpsLimit() {
+    const text = (i) => (FPS_LIMITS[i] ? `${FPS_LIMITS[i]} fps` : 'No limit');
+    const at = limitStep(this.settings.fpsLimit);
+    const out = el('span', { class: 'val' }, text(at));
+    const input = el('input', {
+      type: 'range', min: 0, max: FPS_LIMITS.length - 1, step: 1, value: at, 'aria-valuetext': text(at),
+      oninput: (e) => {
+        const i = Number(e.target.value);
+        out.textContent = text(i);
+        e.target.setAttribute('aria-valuetext', text(i));
+        this.#set('fpsLimit', FPS_LIMITS[i]);
+      },
+    });
+    return el('label', { class: 'row' }, el('span', { class: 'lbl' }, 'Frame rate limit'), input, out);
   }
 
   #select(label, key, options) {
@@ -597,6 +614,9 @@ export class Panel {
       this.#select('Trees and bushes', 'treeStyle', { fluffy: 'Leafy', classic: 'Classic (solid)' }),
       this.#check('Leaves face the camera (off: face the screen, as before)', 'cardsFaceCamera'),
       this.#check('Sun glare', 'sunGlare'),
+      this.#fpsLimit(),
+      this.#check('Vsync (in step with the screen)', 'vsync'),
+      el('p', { class: 'hint' }, 'With vsync on, the frame rate can\'t go above the screen\'s refresh rate, so a higher limit does nothing. A limit saves battery and heat, and a steady 30 can feel smoother than a rate that jumps about. With vsync off, the game draws as fast as it can up to the limit: slightly less delay on the sticks, but more heat, and the browser still shows only as many frames as the screen can.'),
       el('p', { class: 'hint' }, 'Lower these if the picture is jerky. Low draws simpler trees and fewer pixels; a shorter distance leaves out far trees and brings the haze in. Leafy trees lose their leaves in winter; classic ones are a little quicker to draw. Changing quality, scenery distance or tree style reloads the simulator.')),
       ...(LOCATION.data ? [group('Scenery',
         this.#select('Scenery', 'scenery', { built: 'Built in (LIDAR and OpenStreetMap)', google: 'Google photorealistic 3D' }),

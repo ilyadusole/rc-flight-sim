@@ -494,6 +494,11 @@ Medium / High: how detailed the trees are and how far out, screen
 resolution, shadow sharpness) and scenery distance. Both are on the start
 screen too.
 
+The same group has a **Frame rate limit** and **Vsync**. With vsync on (the
+default) the frame rate can't pass the screen's refresh rate. A limit saves
+battery and heat. With vsync off the game draws as fast as it can, up to the
+limit; the browser still shows at most one frame a refresh, so nothing tears.
+
 *Menu → Debug* shows where the time goes: the frame rate, the processor's and
 graphics card's time, and draws and triangles for each part of the scenery
 (card times need Chrome or Edge, and not every phone gives them). *Copy
