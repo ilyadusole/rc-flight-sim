@@ -9,7 +9,7 @@ import { CAMERA_LABELS } from '../view/cameras.js';
 import { AIRCRAFT, getAircraft } from '../aircraft/index.js';
 import { formatHours } from '../world/sun.js';
 import { formatDay } from '../world/seasons.js';
-import { launchNames, skiStrips } from '../sim/skiLaunch.js';
+import { launches, launchOptions } from '../sim/launch.js';
 import { listedLocations, LOCATION } from '../sim/location.js';
 import { QUALITY, DISTANCES, GRASS_RANGES, grassRange, qualityPreset } from '../world/quality.js';
 import { googleSessions } from '../world/googleTiles.js';
@@ -158,9 +158,12 @@ export class Panel {
         el('div', { class: 'fly-col' },
           sub('Flying field'),
           this.#pick('location', Object.fromEntries(listedLocations(LOCATION.id).map((l) => [l.id, l.name]))),
-          LOCATION.data?.ski ? sub('Launch site') : null,
-          LOCATION.data?.ski ? this.#pick('skiLaunch', launchNames) : null,
-          el('p', { class: 'hint' }, LOCATION.data?.ski ? (skiStrips[this.settings.skiLaunch]?.hint ?? LOCATION.summary) : 'Changing field reloads the simulator.'),
+          sub('Launch site'),
+          entry.def.floats && LOCATION.layout.water
+            ? el('p', { class: 'hint' }, 'Float planes start on the water.')
+            : this.#pick('launchSite', launchOptions(LOCATION.id)),
+          el('p', { class: 'hint' }, launches[LOCATION.id][this.settings.launchSite]?.hint ??
+            (LOCATION.data?.ski ? LOCATION.summary : 'Changing field reloads the simulator.')),
           sub('Challenge'),
           el('div', { class: 'pair' },
             this.#pick('challenge', Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, m.title]))),

@@ -8,6 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
+import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
 import { inRiver, roadAt, withRiver } from './routes.js';
 
@@ -294,6 +295,7 @@ export const SURFACES = {
   rough: { name: 'rough grass', roll: 0.22, stiction: 2, drag: 1.5, bump: 0.035 },
 };
 
+const extraStrips = fieldStrips(LOCATION.id);
 const inRect = (r, x, z) => Math.abs(x - r.x) <= r.length / 2 && Math.abs(z - r.z) <= r.width / 2;
 
 // The runway and pad are laid out in the club frame (src/sim/location.js).
@@ -307,6 +309,7 @@ export function bareSurfaceAt(x, z) {
   if (LOCATION.data?.ski && (inRect(RUNWAY, cx, cz) || onStrip(x, z))) return snowySurfaces ? SURFACES.piste : SURFACES.runway;
   if (RUNWAY.style !== 'none' && inRect(RUNWAY, cx, cz)) return RUNWAY.style === 'cricket' ? SURFACES.pitch : SURFACES.runway;
   if (PILOT_PAD && inRect(PILOT_PAD, cx, cz)) return SURFACES.pad;
+  for (const strip of extraStrips) if (inRect(strip, x, z)) return SURFACES.runway;
   const road = roadAt(x, z);
   if (road === 'asphalt' || road === 'worn' || road === 'paving') return SURFACES.road;
   if (road === 'gravel' || road === 'guideway') return SURFACES.track;

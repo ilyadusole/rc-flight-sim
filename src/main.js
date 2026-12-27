@@ -1,5 +1,5 @@
 import { WebGLRenderer, ACESFilmicToneMapping, PCFSoftShadowMap, SRGBColorSpace, Vector3, Box3 } from 'three';
-import { skiStrips } from './sim/skiLaunch.js';
+import { launches, launchOptions, selectedLaunch, fieldStart } from './sim/launch.js';
 import { skiStart } from './sim/ski.js';
 import { Aircraft } from './sim/aircraft.js';
 import { physicsGround as ground, setSnowCover, bareSurfaceAt, SURFACES } from './sim/terrain.js';
@@ -84,6 +84,7 @@ if (import.meta.env.VITE_CHANNEL === 'dev') {
 }
 
 const settings = loadSettings();
+settings.launchSite = selectedLaunch(LOCATION.id, settings);
 settings.losZoom = Number(settings.losZoom);
 if (!settings.mpName) settings.mpName = `Pilot ${100 + Math.floor(Math.random() * 900)}`;
 // Invite links: ?room=CODE fills in the room and joins when you start
@@ -322,8 +323,7 @@ function syncUrl() {
   const q = new URLSearchParams(location.search);
   q.set('field', LOCATION.id);
   q.set('plane', entry.id);
-  if (LOCATION.data?.ski) q.set('launch', settings.skiLaunch);
-  else q.delete('launch');
+  q.set('launch', settings.launchSite);
   const ch = MODES[settings.challenge] && settings.challenge !== 'none' ? settings.challenge : null;
   for (const k of ['challenge', 'level', 'minutes']) q.delete(k);
   if (ch) {
@@ -475,7 +475,7 @@ function savePosition() {
     const p = aircraft.position;
     spot = { kind: 'air', x: p.x, y: p.y, z: p.z, h: headingOf(aircraft.orientation), speed: Math.max(8, aircraft.velocity.length()) };
   }
-  if (LOCATION.data?.ski) spot.launch = settings.skiLaunch;
+  spot.launch = settings.launchSite;
   settings.startSpots ||= {};
   settings.startSpots[LOCATION.id] = { saved: spot };
   settings.startMode = 'saved';
@@ -568,8 +568,9 @@ function resetAircraft() {
   rig.walk.x = rig.walk.z = 0; // back at your spot on the flight line
   // Start: Saved position, if there is one here.
   let saved = settings.startMode === 'saved' ? savedSpot() : null;
-  const strip = slope && skiStrips[saved ? saved.launch : settings.skiLaunch];
-  if (strip) {
+  const strip = launches[LOCATION.id][saved ? saved.launch : settings.launchSite];
+  const alternate = strip?.bearing != null;
+  if (strip?.x != null && !(entry.def.floats && LOCATION.layout.water)) {
     const [px, pz] = pilotSpot();
     rig.walk.x = strip.x - px;
     rig.walk.z = strip.z - pz;
@@ -609,8 +610,12 @@ function resetAircraft() {
       aircraft.resetInAir(new Vector3(x, waterAt(x, z).level + 25 + lane * 4, z), h, 13);
       input.setThrottle(0.5);
     } else aircraft.resetOnGround(x, z, h);
+  } else if (alternate && !saved && settings.startMode === 'air') {
+    const { x, z, h } = fieldStart(strip, lane, 40);
+    aircraft.resetInAir(new Vector3(x, ground.heightAt(x, z) + 30, z), h, 14);
+    input.setThrottle(0.5);
   } else if (slope && !saved && settings.startMode === 'air') {
-    const { x, y, z, h } = skiStart(lane, true, settings.skiLaunch);
+    const { x, y, z, h } = skiStart(lane, true, settings.launchSite);
     aircraft.resetInAir(new Vector3(x, y, z), h, 14);
     input.setThrottle(0.5);
   } else if (settings.startMode === 'air') {
@@ -638,15 +643,21 @@ function resetAircraft() {
       rig.walk.z = mine.wz;
       hold(ex + mine.wx, ez + mine.wz, mine.h);
     } else {
-      if (strip) hold(ex + rig.walk.x, ez + rig.walk.z, Math.PI / 2);
+      if (alternate) {
+        const { x, z, h } = fieldStart(strip, lane, 0);
+        hold(x + settings.pilotX, z + settings.pilotZ, h);
+      } else if (strip?.x != null) hold(ex + rig.walk.x, ez + rig.walk.z, Math.PI / 2);
       else hold(ex, ez, slope ? heading : clearHeading(ex, ez, heading));
     }
   } else if (saved) {
     // Your saved start position here (on the ground; or, saved with a
     // hand-launch model, on the ground where it was in your hand).
     aircraft.resetOnGround(saved.x, saved.z, saved.h);
+  } else if (alternate) {
+    const { x, z, h } = fieldStart(strip, lane);
+    aircraft.resetOnGround(x, z, h);
   } else if (slope) {
-    const { x, z, h } = skiStart(lane, false, settings.skiLaunch);
+    const { x, z, h } = skiStart(lane, false, settings.launchSite);
     aircraft.resetOnGround(x, z, h);
   } else if (LOCATION.layout.takeoff) {
     // The site's own take-off spot and direction (side by side in multiplayer).
@@ -817,6 +828,7 @@ mp.onEvent = (type, p, m) => {
 function changeField(id) {
   if (id === LOCATION.id) return;
   settings.location = id;
+  settings.launchSite = selectedLaunch(id, settings);
   reloadKeepingRoom(id);
 }
 
@@ -825,6 +837,7 @@ function reloadKeepingRoom(field = LOCATION.id) {
   saveSettings(settings);
   const q = new URLSearchParams(location.search);
   q.set('field', field);
+  q.set('launch', settings.launchSite);
   if (mp.connected) q.set('room', mp.baseRoom ?? settings.mpRoom);
   location.search = q.toString();
 }
@@ -856,11 +869,10 @@ const panel = new Panel(document.getElementById('panel'), {
       settings.mpName = value || settings.mpName;
       mp.setInfo(settings.mpName, entry.id);
     }
-    if (key === 'skiLaunch') {
-      settings.startMode = 'runway';
-      syncUrl();
-      resetAircraft();
+    if (key === 'launchSite') {
+      changeLaunch(value);
       panel.render();
+      return;
     }
     if (key === 'losZoom') settings.losZoom = Number(value);
     applySettings();
@@ -1049,6 +1061,28 @@ const splashField = document.getElementById('splash-field');
 for (const l of listedLocations(LOCATION.id)) splashField.append(new Option(l.name, l.id));
 splashField.value = LOCATION.id;
 splashField.addEventListener('change', (e) => changeField(e.target.value));
+const splashLaunch = document.getElementById('splash-launch');
+function changeLaunch(value) {
+  if (value === 'saved' || value === 'air') {
+    settings.startMode = value;
+  } else {
+    settings.startMode = 'runway';
+    settings.launchSite = value;
+    settings.fieldLaunches = { ...settings.fieldLaunches, [LOCATION.id]: value };
+  }
+  saveSettings(settings);
+  resetAircraft();
+  syncUrl();
+}
+function updateLaunchPicker() {
+  const water = entry.def.floats && LOCATION.layout.water;
+  const options = water ? { water: 'Water launch' } : launchOptions(LOCATION.id);
+  options.air = water ? 'In the air' : 'In the air (30 m)';
+  if (savedSpot()) options.saved = 'Saved position';
+  splashLaunch.replaceChildren(...Object.entries(options).map(([id, label]) => new Option(label, id)));
+  splashLaunch.value = Object.hasOwn(options, settings.startMode) ? settings.startMode : water ? 'water' : settings.launchSite;
+}
+splashLaunch.addEventListener('change', () => changeLaunch(splashLaunch.value === 'water' ? settings.launchSite : splashLaunch.value));
 const splashGraphics = document.getElementById('splash-graphics');
 for (const [k, q] of Object.entries(QUALITY)) splashGraphics.append(new Option(q.name, k));
 splashGraphics.value = settings.graphics;
@@ -1086,6 +1120,7 @@ splashGraphics.addEventListener('change', (e) => {
 const preview = new AircraftPreview(document.getElementById('splash-preview'));
 function updateSplash() {
   if (!splashSelect.isConnected) return;
+  updateLaunchPicker();
   splashSelect.value = entry.id;
   splashSummary.textContent = entry.summary;
   if (preview.shown !== entry.id) {

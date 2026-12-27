@@ -393,7 +393,20 @@ default. A multiplayer invite (`room=`) can be added to the same link.
 
 Pick the field on the start screen or under *Menu → Flying → Flying field*
 (changing it reloads the page; `?field=waterbeach` in the URL opens Barrack Field).
-Barrack Field is the default:
+Use **Launch site** below the field picker before pressing **Fly**, or in **Menu → Flying**.
+The simulator remembers the last site at each field. Switching sites moves the pilot and resets the aircraft.
+Alternate starts face along the chosen lane regardless of wind. Float planes use the water where available.
+A link can specify a site, for example `?field=home&launch=lakeside`.
+
+| Field | Default | Alternatives |
+|---|---|---|
+| Barrack Field | Cricket pitch | South playing field, Tree avenue |
+| Country Flying Club | Club runway | Lakeside meadow, West treeline |
+| High School Field | Central trees | West playing field, East playing field |
+| Austrian Valley Flying Club | Club flight line | North runway end, South runway end |
+| Ski Resort | Silver Jet gondola | Forest clearing, Chalet meadow |
+
+Barrack Field is the default.
 
 | Field | Notes |
 | --- | --- |

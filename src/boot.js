@@ -1,7 +1,7 @@
 // Start-up: pick the flying site, load its baked data (real sites) and the
 // chosen aircraft's 3D model file, then start the simulator. The site is fixed for the session; changing it in the
 // menu reloads the page with ?field=<id>.
-import { launchNames } from './sim/skiLaunch.js';
+import { selectedLaunch } from './sim/launch.js';
 import { LOCATIONS, listedLocations, setLocation, loadSiteData } from './sim/location.js';
 import { setStage, nextFrame } from './ui/loading.js';
 import { loadSettings, saveSettings } from './ui/settings.js';
@@ -23,11 +23,9 @@ if (settings.location !== site.id) settings.location = site.id;
     const v = q.get(k);
     return v && /^[a-z0-9-]{1,40}$/i.test(v) ? v.toLowerCase() : null;
   };
-  const launch = word('launch');
-  if (site.id === 'reiteralm' && Object.hasOwn(launchNames, launch)) {
-    if (settings.skiLaunch !== launch) settings.startMode = 'runway';
-    settings.skiLaunch = launch;
-  }
+  const launch = selectedLaunch(site.id, settings, word('launch'));
+  if (launch !== selectedLaunch(site.id, settings)) settings.startMode = 'runway';
+  settings.fieldLaunches = { ...settings.fieldLaunches, [site.id]: launch };
   const plane = word('plane');
   if (plane && plane !== settings.aircraft) {
     settings.aircraft = plane;
