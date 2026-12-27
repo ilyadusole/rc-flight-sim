@@ -13,16 +13,19 @@ const EDGE = 0.05; // m: the bed at the water's edge, below the water
 const CELL = 64;
 
 const data = LOCATION.data;
-export const RIVER = data?.river ? withDistance(data.river.path) : null;
+export const RIVER = data?.river ? [...withDistance(data.river.path), ...(data.river.side ? withDistance(data.river.side, data.river.path.length * 20) : [])] : null;
 export const RIVER_REACH = data?.river ? data.size / 2 - 10 : 0; // m: carved within this of the middle
 const FADE = 60; // m over which the carving ends
 
-/** Stations [x, z, left, right, level] with the distance along added. */
-function withDistance(path) {
-  let s = 0;
+/**
+ * Stations [x, z, left, right, level] with the distance along added. The
+ * first is marked `start`: a river that joins another (`river.side`) follows
+ * on in the same list, its distances after all of the first one's.
+ */
+function withDistance(path, s = 0) {
   return path.map(([x, z, left, right, level], i) => {
     if (i) s += Math.hypot(x - path[i - 1][0], z - path[i - 1][1]);
-    return { x, z, left, right, level, s };
+    return { x, z, left, right, level, s, start: i === 0 };
   });
 }
 
@@ -52,18 +55,33 @@ const reaches = RIVER ? new Near() : null;
 for (let i = 1; i < (RIVER?.length ?? 0); i++) {
   const a = RIVER[i - 1];
   const b = RIVER[i];
+  if (b.start) continue;
   if (Math.max(Math.abs(a.x), Math.abs(a.z)) > RIVER_REACH + 40) continue;
   reaches.add(a.x, a.z, b.x, b.z, Math.max(a.left, a.right, b.left, b.right) + 16, i);
 }
 
 /**
+ * Where the river runs out of the site's lake (layout.lake), if it does: the
+ * lake is one side of a line across it, { x, z, dx, dz: the way it flows }.
+ */
+export const OUTLET = RIVER && LOCATION.layout.lake ? (() => {
+  const [a, b] = RIVER;
+  const l = Math.hypot(b.x - a.x, b.z - a.z);
+  return { x: a.x, z: a.z, dx: (b.x - a.x) / l, dz: (b.z - a.z) / l, reach: 60 };
+})() : null;
+
+/** Is (x, z) the lake's side of its outlet (and close to it)? */
+export const inLake = (x, z) => !!OUTLET && (x - OUTLET.x) * OUTLET.dx + (z - OUTLET.z) * OUTLET.dz < 0 && Math.hypot(x - OUTLET.x, z - OUTLET.z) < OUTLET.reach;
+
+/**
  * The river at (x, z), or null if it's not close: { d: m from the water's
  * edge (negative: in the water), level: its height, s: m downstream, dx, dz:
  * the way it flows }.
- * (The same object each time.)
+ * (The same object each time. `upstream`: as if it began before its outlet.)
  */
 const found = { d: 0, level: 0, s: 0, dx: 1, dz: 0 };
-export function riverAt(x, z) {
+export function riverAt(x, z, upstream = false) {
+  if (!upstream && inLake(x, z)) return null;
   const list = reaches?.at(x, z);
   if (!list) return null;
   let best = Infinity;
@@ -72,21 +90,22 @@ export function riverAt(x, z) {
     const b = RIVER[i];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+    const along = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz);
+    const t = Math.min(1, Math.max(0, along));
     const px = x - a.x - t * dx;
     const pz = z - a.z - t * dz;
     const off = Math.hypot(px, pz);
-    if (off >= best) continue;
-    best = off;
     const onLeft = px * dz - pz * dx > 0;
     const w = onLeft ? a.left + (b.left - a.left) * t : a.right + (b.right - a.right) * t;
+    if (off - w >= best) continue;
+    best = off - w;
     found.d = off - w;
     found.level = a.level + (b.level - a.level) * t;
     found.s = a.s + (b.s - a.s) * t;
     found.dx = dx / (b.s - a.s);
     found.dz = dz / (b.s - a.s);
   }
-  return found;
+  return best < Infinity ? found : null;
 }
 
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
@@ -97,19 +116,22 @@ export const carved = (x, z) => smooth((RIVER_REACH - Math.max(Math.abs(x), Math
 /** Depth of the water `inside` m in from its edge. */
 export const riverDepth = (inside) => EDGE + 1.9 * (1 - Math.exp(-Math.max(0, inside) / 4.5));
 
+/** The height of a bank or bed where the ground was `h`: `d` m out from the water's edge (negative: in it). */
+export function channel(h, d, level) {
+  if (d <= 0) return level - riverDepth(-d);
+  if (d >= BANK) return h;
+  const y = level - EDGE + (Math.max(h, level + 0.3) - level + EDGE) * smooth(d / BANK) ** 0.75;
+  // (Low ground by it: up to meet the bank's top, not a wall.)
+  return h < level + 0.3 ? y + (h - y) * smooth(d > BANK - 3 ? (d - BANK + 3) / 3 : 0) : y;
+}
+
 /** The ground's height at (x, z), where it was `h` before the river. */
 export function withRiver(x, z, h) {
   const r = riverAt(x, z);
   if (!r || r.d >= BANK) return h;
   const c = carved(x, z);
   if (c <= 0) return h;
-  const y = r.d > 0
-    ? r.level - EDGE + (Math.max(h, r.level + 0.3) - r.level + EDGE) * smooth(r.d / BANK) ** 0.75
-    : r.level - riverDepth(-r.d);
-  // (Low ground by it: up to meet the bank's top, not a wall.)
-  const top = r.d > BANK - 3 ? (r.d - BANK + 3) / 3 : 0;
-  const mixed = h < r.level + 0.3 ? y + (h - y) * smooth(top) : y;
-  return h + (mixed - h) * c;
+  return h + (channel(h, r.d, r.level) - h) * c;
 }
 
 /** Is (x, z) in the river, or within `margin` m of its water? */

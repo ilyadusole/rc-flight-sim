@@ -1,13 +1,14 @@
 import { beforeAll, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
-import { setLocation } from '../src/sim/location.js';
+import { LOCATION, setLocation } from '../src/sim/location.js';
 import { buildEntry } from '../src/aircraft/defs.js';
 import cub from '../src/aircraft/models/buschtrottel-shockcub.json';
 import floats from '../src/aircraft/models/fms-super-cub-1300-floats.json';
 
 let env, Aircraft, waterBase;
 beforeAll(async () => {
-  setLocation('bohinj');
+  setLocation('bohinj', JSON.parse(readFileSync('src/locations/bohinj.json', 'utf8')));
   const { physicsGround: ground } = await import('../src/sim/terrain.js');
   const { Obstacles } = await import('../src/sim/obstacles.js');
   const wet = await import('../src/sim/water.js');
@@ -16,10 +17,13 @@ beforeAll(async () => {
   ({ Aircraft } = await import('../src/sim/aircraft.js'));
 });
 
-it('keeps both meadow starts dry and the Super Cub afloat', () => {
-  for (const [x,z] of [[-31,121],[-119,121],[38,-141],[-10,-141]]) {
-    expect(env.ground.baseHeightAt(x,z)).toBe(0);
-    expect(env.water.at(x,z)).toBeNull();
+it('keeps the meadow strips level and dry and the Super Cub afloat', () => {
+  for (const { x0, x1, z0, z1, y } of LOCATION.layout.levels) {
+    // (The taxiing room round the edge follows the 8 m terrain grid.)
+    for (const x of [x0 + 4, (x0 + x1) / 2, x1 - 4]) for (const z of [z0 + 4, (z0 + z1) / 2, z1 - 4]) {
+      expect(Math.abs(env.ground.baseHeightAt(x, z) - y), `${x},${z}`).toBeLessThan(.2);
+      expect(env.water.at(x, z)).toBeNull();
+    }
   }
   expect(env.water.at(-3000,-620).level).toBe(-5);
   expect(env.ground.heightAt(-1300,-2400)).toBeGreaterThan(400);
@@ -44,21 +48,46 @@ it.each([-9,9,0])('approaches Janezov most from the lake at z=%i', z => {
   }
 });
 
-it('keeps the churchyard wall and coping off the road and the gate open', async () => {
-  const { yard, roadHalf, wallX } = await import('../src/sim/bohinj.js');
-  for (const [x,,width] of yard) expect(x-width/2-.06).toBeGreaterThan(roadHalf);
-  const { obstacles } = env;
-  const hits = (x,z) => obstacles.near(x,z,1).filter(s =>
-    s.name === 'the churchyard wall' && obstacles.constructor.test(s,x,.7,z));
-  for (let z=-80; z<-39; z+=.25) expect(hits(roadHalf,z)).toHaveLength(0);
-  expect(hits(wallX,-61)).toHaveLength(1);
-  expect(hits(wallX,-51)).toHaveLength(0);
+it('runs the lake into the river with no step, in the water or its level', async () => {
+  const { OUTLET: o } = await import('../src/sim/routes.js');
+  for (let across = -14; across <= 14; across += 2) {
+    const at = (down) => [o.x + o.dx * down - o.dz * across, o.z + o.dz * down + o.dx * across];
+    const [lake, river] = [at(-.4), at(.4)];
+    expect(Math.abs(env.ground.heightAt(...lake) - env.ground.heightAt(...river)), `bed at ${across}`).toBeLessThan(.6);
+    const [w0, w1] = [env.water.at(...lake), env.water.at(...river)];
+    if (Math.abs(across) < 11) {
+      expect(w0).not.toBeNull();
+      expect(w1).not.toBeNull();
+    }
+    if (w0 && w1) expect(Math.abs(w0.level - w1.level)).toBeLessThan(.05);
+    if (Math.abs(across) < 8) expect(Math.hypot(w1.flowX, w1.flowZ)).toBeGreaterThan(.5); // (the current starts there)
+  }
 });
 
-it('keeps the village planting out of the grass launch lanes', () => {
-  const plants = [...env.obstacles.bushes,...env.obstacles.trees];
-  for (const [x,z,l] of [[-75,121,52],[18,-141,28],[156,-114,28]]) {
-    const blocked = plants.filter(p => Math.abs(p.x-x)<l+2 && Math.abs(p.z-z)<10);
-    expect(blocked).toEqual([]);
+it('stands the church on its hill by the road, its porch and gate open', async () => {
+  const { church, churchAt } = await import('../src/sim/bohinj.js');
+  const { roadAt } = await import('../src/sim/routes.js');
+  const { obstacles } = env;
+  const hits = (name, x, y, z) => obstacles.near(x, z, 2).filter(s => s.name === name && obstacles.constructor.test(s, x, y, z));
+  for (const { x, z, base, eave } of Object.values(church)) {
+    const [u, v] = churchAt(x, z);
+    const g = env.ground.heightAt(u, v);
+    expect(g).toBeGreaterThan(base - 1);
+    expect(g).toBeLessThan(base + 2.6);
+    expect(hits('St John the Baptist', u, eave - .5, v).length).toBeGreaterThan(0);
   }
+  // The wall stands clear of the road, all along it.
+  for (const s of obstacles.shapes) if (s.name === 'the churchyard wall') expect(roadAt(s.x, s.z)).not.toBe('asphalt');
+  expect(hits('the churchyard wall', 1.5, 2, -57)).toHaveLength(0);
+});
+
+it('keeps trees and bushes off the launch strips, the bridge and the water', () => {
+  const plants = [...env.obstacles.bushes, ...env.obstacles.trees];
+  for (const { x0, x1, z0, z1 } of LOCATION.layout.levels) {
+    expect(plants.filter(p => p.x > x0 - 2 && p.x < x1 + 2 && p.z > z0 - 2 && p.z < z1 + 2)).toEqual([]);
+  }
+  expect(plants.filter(p => Math.abs(p.x) < 5 && Math.abs(p.z) < 24)).toEqual([]);
+  // (Some lean over the edge: none stand in the lake or the rivers.)
+  const deep = p => { const w = env.water.at(p.x, p.z); return w && w.level - env.ground.heightAt(p.x, p.z) > .5; };
+  expect(plants.filter(deep).length).toBeLessThan(5);
 });

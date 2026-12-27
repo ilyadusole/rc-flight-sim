@@ -472,9 +472,6 @@ ${mownGlsl()}
         g = mix(g, limestone, exposed);
         ` : ''}
         ${LOCATION.layout.bohinj && alpine ? `
-        float canopy = smoothstep(5., 40., vGroundWorld.y) *
-          (1. - smoothstep(920.,1250.,vGroundWorld.y + gNoise(p/110.)*180.));
-        g *= mix(vec3(1.),vec3(.23,.35,.21) * (.68 + gNoise(p/13.)*.62),canopy);
         float beach = 1.-smoothstep(-4.7,-1.35,vGroundWorld.y + gNoise(p)*.55);
         vec2 bankUv = (p + vec2(.53,.71)*vGroundWorld.y)/1.65;
         vec3 chips = texture(scans,vec3(bankUv, ${SCAN.pebbles}.0)).rgb;

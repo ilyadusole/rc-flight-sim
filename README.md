@@ -268,7 +268,7 @@ published leaves the live page on the older build.
 Pick the **FMS Super Cub on floats** and it starts on the water, with you on
 the shore: the lake at the Country Flying Club, the big lake west of Barrack
 Field, the long one south of High School Field, the Drau at the Austrian
-Valley, the east shore of the alpine lake in the Dolomites, or beside the jetty at Lake Bohinj. The Ski Resort has no water: there it slides on the snow or grass.
+Valley, the east shore of the alpine lake in the Dolomites, or off the beach by the bridge at Lake Bohinj. The Ski Resort has no water: there it slides on the snow or grass.
 
 Moving floats leave ripples on both lakes and rivers. The waves spread, drift with the current and fade after liftoff. They affect the reflections only.
 Planes' shadows fall on the water too, broken up by the ripples.
@@ -409,7 +409,7 @@ A link can specify a site, for example `?field=home&launch=lakeside`.
 | Austrian Valley Flying Club | Club flight line | North runway end, South runway end |
 | Ski Resort | Silver Jet gondola | Forest clearing, Chalet meadow |
 | Dolomites · Alpine Lake | Bridge meadow | Spruce hollow, East shore |
-| Lake Bohinj · Slovenia | Ribčev Laz meadow | North bank, Jezernica meadow |
+| Lake Bohinj · Slovenia | Stara Fužina, by the lake | River meadow by the bridge, Ribčev Laz meadow |
 
 Barrack Field is the default.
 
@@ -421,11 +421,18 @@ Barrack Field is the default.
 | **Austrian Valley Flying Club** | The Hotel Glocknerhof's model airfield at Berg im Drautal, Carinthia (Austria), in the Drau valley under the hotel: a 200 m mown grass runway running roughly north-south between the access road and a maize field, the pits behind a 5 m safety net, the big green and white pyramid tent, cars along the road. You stand at the net near the north end, facing east. 2 × 2 km round it from the BEV's 1 m laser-scan heights (ground, ~5000 trees, conifers told from broadleaves by how dark they are from above, building heights), coloured from basemap.at aerial photos, with OpenStreetMap building outlines; and 14 × 14 km of the mountains round the valley (up to ~2500 m) from the same heights every 32 m, coloured from the aerial photos. The roads, farm tracks and railway are surfaces of their own (asphalt with its paint and repairs, gravel, ballast and rails, masts and wires), following OpenStreetMap, and the Drau flows past south of the field in its own channel: glacier water with ripples carried on the current, reflections, foam and boulders along the banks. `?field=glocknerhof`. |
 | **Ski Resort** | [The slopes at the top of the Silver Jet](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm), the main gondola of the Reiteralm ski area above Schladming, at 1362 m, facing north over the Enns valley to the Dachstein. The strip lies just below the top station with the gondola passing on your left; hand-launch models point downhill. The seasons are real: groomed pistes, skiers and running lifts from about late November to mid-April, a mown alpine meadow in the summer (*Weather → Snow → Off* for bare ground whatever the date). The separate 30 m start and saved positions also work. |
 | **Dolomites · Alpine Lake** | A fictional valley inspired by the Italian Dolomites. [Fly from Bridge meadow](https://jonsole.github.io/rc-flight-sim/dev/?field=dolomites&launch=bridge&plane=buschtrottel-shockcub) or [taxi from the east shore](https://jonsole.github.io/rc-flight-sim/dev/?field=dolomites&plane=fms-super-cub-1300-floats). The viaduct has seven stone arches. Aim through the centre at about 6 m above water level. The side openings narrow towards the banks. |
-| **Lake Bohinj · Slovenia** | [Start at Ribčev Laz](https://jonsole.github.io/rc-flight-sim/dev/?field=bohinj). Fly east over the lake towards the church and line up with either arch of Janezov most. The model has about 4 m of clearance at the crown. The grass strips are fictional. |
+| **Lake Bohinj · Slovenia** | [The eastern end of the real lake](https://jonsole.github.io/rc-flight-sim/dev/?field=bohinj), from laser scans: its shoreline and piers, both rivers, the villages of Ribčev Laz and Stara Fužina, every wood and the Julian Alps behind. Take off from the hay meadows at Stara Fužina straight out over the lake, or from the river meadow by the church, then go round over the water and fly through either arch of Janezov most (about 4 m of clearance at the crown). The church is measured from the scan too. The mown strips are fictional. |
 
-Bohinj uses [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the Julian Alps and a simplified outline based on [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
-The outlet, local terrain, village and bridge dimensions are approximations. Reference photos show [Janezov most](https://commons.wikimedia.org/wiki/Category:Janez%27s_bridge) and [St John the Baptist](https://www.bohinj.si/en/church-of-st-john-the-baptist/).
-The bridge, buildings and shore use CC0 Poly Haven scans of [stone](https://polyhaven.com/a/stone_wall_04), [slates](https://polyhaven.com/a/roof_slates_02), [plaster](https://polyhaven.com/a/painted_plaster_wall), [asphalt](https://polyhaven.com/a/clean_asphalt) and [pebbles](https://polyhaven.com/a/dry_river_pebbles).
+Bohinj is baked by `python3 tools/bake_bohinj.py <cache folder>` (`pip install numpy scipy pillow
+rasterio pyproj laspy[lazrs] shapely tifffile`; about 2 GB of downloads) into
+`src/locations/bohinj.json`: heights, trees, bushes and roofs from the [laser scan of
+Slovenia](https://gis.arso.gov.si/evode/) (© Slovenian Environment Agency, ARSO), mountains from the
+Copernicus DEM GLO-30, colours from Copernicus Sentinel-2 (June 2025, and April 2025 to tell
+evergreens from beech), and the shoreline, rivers, roads and buildings from [©
+OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). The site is turned 7°
+so that the old bridge runs along z. The bridge's arches and the church's details are drawn from
+photos: [Janezov most](https://commons.wikimedia.org/wiki/Category:Janez%27s_bridge) and [St John
+the Baptist](https://www.bohinj.si/en/church-of-st-john-the-baptist/).
 
 
 In **Flying → Launch site**, choose the Silver Jet gondola, the [forest clearing](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm&launch=forest&plane=buschtrottel-shockcub) or the [chalet meadow](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm&launch=meadow&plane=buschtrottel-highlander).

@@ -24,9 +24,9 @@ export const launches = {
     south: { name: 'South runway end', x: 45.9, z: 143.9, bearing: 349 },
   },
   bohinj: {
-    village: { name: 'Ribčev Laz meadow', hint: 'Turn right towards the lake after takeoff. Approach the bridge from the water.' },
-    north: { name: 'North bank', x: 46, z: -141, bearing: 270, mow: true },
-    east: { name: 'Jezernica meadow', x: 184, z: -114, bearing: 270, mow: true },
+    lakeside: { name: 'Stara Fužina, by the lake' },
+    bridge: { name: 'River meadow, by the bridge', x: 120, z: -215, bearing: 180, mow: true, hint: 'The church and the bridge are ahead to the right. Go round over the lake and fly through the arches from the water.' },
+    village: { name: 'Ribčev Laz meadow', x: 270, z: 195, bearing: 180, mow: true },
   },
   dolomites: {
     bridge: { name: 'Bridge meadow', hint: 'Aim for the middle arch. Keep the wings level about 6 m above the lake.' },

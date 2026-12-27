@@ -8,11 +8,13 @@
 // glints where the sun's reflection falls, and underneath it's clear in the
 // shallows (the bed shows), dark peaty green-brown where it's deep. Built on
 // a Lambert material so it takes the scene's light, haze and mist.
-import { PlaneGeometry, Mesh, MeshLambertMaterial, Color, Vector3, Vector2, Float32BufferAttribute } from 'three';
+import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RedFormat, Vector4, PlaneGeometry, Mesh, MeshLambertMaterial, Color, Vector3, Vector2, Float32BufferAttribute } from 'three';
 import { FLOAT_GLSL, rippleUniforms } from '../view/floatRipples.js';
 import { bohinjReflection } from './lakeMirror.js';
 import { bridge, halfSpan } from '../sim/dolomites.js';
 import { LAKE, LAKE_GLSL, lakeExtent } from '../sim/lake.js';
+import { STEP, shoreMap } from '../sim/bohinj.js';
+import { OUTLET } from '../sim/routes.js';
 import { addTurfRelief } from './relief.js';
 import { heightAt, TERRAIN_SIZE } from '../sim/terrain.js';
 import { addGroundDetail } from './ground.js';
@@ -131,6 +133,15 @@ export const waterUniforms = {
   uTreeLine: { value: new Color(0.03, 0.05, 0.02) }, // the far banks' trees, as lit now (reflected low down)
 };
 
+/** Lake Bohinj's shoreline (src/sim/bohinj.js) for the water's shader: SHORE_MAP in lake.js. */
+function shoreUniforms() {
+  const { d, w, h, x0, z0 } = shoreMap;
+  const map = new DataTexture(Uint16Array.from(d, DataUtils.toHalfFloat), w, h, RedFormat, HalfFloatType);
+  map.magFilter = map.minFilter = LinearFilter;
+  map.needsUpdate = true;
+  return { shoreMap: { value: map }, shoreBox: { value: new Vector4(x0 - STEP / 2, z0 - STEP / 2, 1 / (w * STEP), 1 / (h * STEP)) } };
+}
+
 /**
  * The lake's meshes ({ bed, water }), or null without a lake.
  * @param {object} groundTexture  the terrain's grass texture (repeat set)
@@ -140,12 +151,14 @@ export function makeLake(groundTexture) {
   const half = lakeExtent();
   const bed = LAKE.bohinj ? null : makeBed(half, groundTexture);
   // The water.
-  const waterGeo = new PlaneGeometry(half * 2, half * 2, 1, 1);
+  const waterGeo = LAKE.bohinj ? new PlaneGeometry(LAKE.rx * 2, LAKE.rz * 2) : new PlaneGeometry(half * 2, half * 2, 1, 1);
   waterGeo.rotateX(-Math.PI / 2);
   const mat = new MeshLambertMaterial({ color: LAKE.bohinj ? new Color(.008,.118,.105) : LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
     if (LAKE.bohinj) {
+      Object.assign(shader.uniforms, shoreUniforms());
+      shader.defines = { ...shader.defines, SHORE_MAP: '' };
       shader.uniforms.lakeView = { value: water.userData.reflection };
       shader.vertexShader = 'varying vec4 mirrorClip;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nmirrorClip=gl_Position;');
       shader.fragmentShader = 'varying vec4 mirrorClip; uniform sampler2D lakeView;\n' + shader.fragmentShader;
@@ -173,7 +186,7 @@ export function makeLake(groundTexture) {
         {
           vec2 xz = vWaterWorld.xz;
           // Cut to the lake (the banks hide the water past the edge).
-          if (lakeQ(xz) > 1.12) discard;
+          if (lakeQ(xz) > 1.12${LAKE.bohinj ? ` || dot(xz - vec2(${OUTLET.x.toFixed(3)}, ${OUTLET.z.toFixed(3)}), vec2(${OUTLET.dx.toFixed(5)}, ${OUTLET.dz.toFixed(5)})) > 0.0` : ''}) discard; // (Bohinj: the river takes over at the bridge)
           float depth = max(0.0, LAKE_LEVEL - lakeCarve(xz)); // to the bed (m)
           vec3 toEye = cameraPosition - vWaterWorld;
           float dist = length(toEye);

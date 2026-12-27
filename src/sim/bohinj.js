@@ -1,100 +1,204 @@
-// Ribčev Laz, metres east and south from Janezov most. Generalised by hand
-// from © OpenStreetMap contributors (ODbL), https://osm.org/copyright.
-// Stations are [east, north bank z, south bank z], including the Jezernica.
-export const banks = [
-  [-4280,-715,-715],[-4210,-850,-600],[-4010,-898,-605],[-3930,-862,-475],
-  [-3800,-901,-425],[-3730,-900,-205],[-3630,-926,-173],[-3400,-910,-284],
-  [-3220,-948,-315],[-3090,-1030,-444],[-2850,-1040,-368],[-2700,-1080,-365],
-  [-2400,-1022,-242],[-2150,-979,-181],[-1950,-987,-68],[-1660,-1054,-80],
-  [-1490,-995,-150],[-1250,-1074,-110],[-935,-1075,-85],[-700,-1116,-36],
-  [-538,-1097,-6],[-435,-1120,54],[-382,-1080,133],[-320,-970,164],
-  [-279,-735,157],[-255,-585,140],[-226,-543,100],[-186,-488,40],
-  [-140,-408,17],[-98,-310,14],[-70,-241,17],[-45,-212,25],
-  [-24,-177,21],[-14,-119,19],[-8,-52,17],[-4,-21,17],
-  [0,-18,17],[12,-15,18],[32,-12,18],[61,-9,17],[89,-10,11],
-  [130,-33,-6],[180,-56,-32],[220,-63,-42],[253,-55,-26],[310,-14,11],
-  [390,86,104],[475,173,194],[560,309,325],[604,365,365],
-];
+// Lake Bohinj at Ribčev Laz: the shape of the lake, the old bridge (Janezov
+// most) and the church by it. Metres east and south from the middle of the
+// bridge, which runs along z (the site's survey, src/locations/bohinj.json,
+// is turned to match: tools/bake_bohinj.py).
+import { LOCATION } from './location.js';
+import { OUTLET, channel } from './routes.js';
 
-export function shoreQ(x, z) {
-  let lo = 0, hi = banks.length - 1;
-  while (hi - lo > 1) {
-    const i = (lo + hi) >> 1;
-    if (x < banks[i][0]) hi = i;
-    else lo = i;
-  }
-  const [a, n, s] = banks[lo], [b, m, t] = banks[hi];
-  const f = (x - a) / (b - a);
-  return Math.max(0, 1 + Math.max(n + (m - n) * f - z, z - s - (t - s) * f) / 48);
+// How far each point is from the mapped shoreline (m; negative in the lake),
+// on a STEP m grid: exact within REACH of it, just REACH beyond.
+export const STEP = 4;
+export const REACH = 48;
+export const shoreMap = LOCATION.data?.shore ? makeShoreMap(LOCATION.data.shore) : null;
+
+function makeShoreMap(pts) {
+  const p = [];
+  for (let i = 0; i < pts.length; i += 2) p.push([pts[i], pts[i + 1]]);
+  const [xs, zs] = [p.map((q) => q[0]), p.map((q) => q[1])];
+  const x0 = Math.floor(Math.min(...xs) / STEP) * STEP - REACH;
+  const z0 = Math.floor(Math.min(...zs) / STEP) * STEP - REACH;
+  const w = Math.ceil((Math.max(...xs) + REACH - x0) / STEP) + 1;
+  const h = Math.ceil((Math.max(...zs) + REACH - z0) / STEP) + 1;
+  const d = new Float32Array(w * h).fill(REACH);
+  const inside = new Uint8Array(w * h);
+  p.forEach(([ax, az], k) => {
+    const [bx, bz] = p[(k + 1) % p.length];
+    const [dx, dz] = [bx - ax, bz - az];
+    const l2 = dx * dx + dz * dz;
+    if (!l2) return;
+    const span = (a, b, o, n) => [Math.max(0, Math.ceil((Math.min(a, b) - REACH - o) / STEP)), Math.min(n - 1, Math.floor((Math.max(a, b) + REACH - o) / STEP))];
+    const [i0, i1] = span(ax, bx, x0, w);
+    const [j0, j1] = span(az, bz, z0, h);
+    for (let j = j0; j <= j1; j++) {
+      const z = z0 + j * STEP - az;
+      for (let i = i0; i <= i1; i++) {
+        const x = x0 + i * STEP - ax;
+        const t = Math.min(1, Math.max(0, (x * dx + z * dz) / l2));
+        const off = Math.hypot(x - t * dx, z - t * dz);
+        if (off < d[j * w + i]) d[j * w + i] = off;
+      }
+    }
+    // Every row this edge crosses: all to the right of it change sides.
+    for (let j = 0; j < h; j++) {
+      const z = z0 + j * STEP;
+      if ((az > z) === (bz > z)) continue;
+      const x = ax + (dx * (z - az)) / dz;
+      for (let i = Math.max(0, Math.ceil((x - x0) / STEP)); i < w; i++) inside[j * w + i] ^= 1;
+    }
+  });
+  for (let k = 0; k < d.length; k++) if (inside[k]) d[k] = -d[k];
+  return { d, w, h, x0, z0 };
 }
 
-// Generate the same binary search for water, snow and ground shading.
-export function shoreShader(lo = 0, hi = banks.length - 1) {
-  if (hi - lo > 1) {
-    const i = (lo + hi) >> 1;
-    return 'if(p.x < ' + banks[i][0] + '.0){' + shoreShader(lo,i) + '}else{' + shoreShader(i,hi) + '}';
-  }
-  const [a,n,s] = banks[lo], [b,m,t] = banks[hi];
-  return `edge=mix(vec2(${n}.,${s}.),vec2(${m}.,${t}.),(p.x-(${a}.))/${b-a}.);`;
+/** How far (x, z) is from the lake's shore (m; negative in the water; at most REACH). */
+export function shoreDistance(x, z) {
+  if (!shoreMap) return REACH;
+  const { d, w, h, x0, z0 } = shoreMap;
+  const u = (x - x0) / STEP;
+  const v = (z - z0) / STEP;
+  if (u < 0 || v < 0 || u >= w - 1 || v >= h - 1) return REACH;
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const k = j * w + i;
+  const a = d[k] + (d[k + 1] - d[k]) * (u - i);
+  const b = d[k + w] + (d[k + w + 1] - d[k + w]) * (u - i);
+  return a + (b - a) * (v - j);
+}
+
+/** As lake.js's lakeQ: 1 at the water's edge, less in the lake (the mapped outline runs on into the river: not that). */
+export function shoreQ(x, z) {
+  const o = OUTLET;
+  if (o && (x - o.x) * o.dx + (z - o.z) * o.dz >= 0 && Math.hypot(x - o.x, z - o.z) < o.reach) return 2;
+  return Math.max(0, 1 + shoreDistance(x, z) / REACH);
+}
+
+/** Depth of the lake `inside` m in from its edge: a pale shelf, then a steep drop. */
+export function shelf(inside) {
+  const t = Math.min(1, Math.max(0, (inside - 9) / 38));
+  return 0.05 + 0.11 * Math.max(0, inside) + 8 * t * t * (3 - 2 * t);
+}
+
+/** The ground's height at (x, z), where the survey has it at `h`: the lake's bed, and a bank by it. */
+export function withLake(x, z, h, level) {
+  const d = shoreDistance(x, z);
+  if (d >= REACH) return h;
+  const lake = d <= 0 ? level - shelf(-d) : Math.max(h, level + 0.04 + 0.09 * Math.min(d, 9));
+  // Towards the bridge its bed and banks become the river's, to meet them.
+  const o = OUTLET;
+  const near = o ? Math.hypot(x - o.x, z - o.z) : Infinity;
+  if (near > 60) return lake;
+  const down = (x - o.x) * o.dx + (z - o.z) * o.dz;
+  const w = Math.min(1, Math.max(0, (down + 26) / 18));
+  return lake + (channel(h, d, level) - lake) * w * w * (3 - 2 * w);
 }
 
 export const span = { centres: [-9,9], radius: 10, spring: -11, halfWidth: 4, halfLength: 24 };
-// Stepped retaining wall along the churchyard bank.
-// [west face, centre z, length]. The inner face meets the west verge.
-export const quay = [[-7.5,-30,12],[-9.6,-46,20],[-11.4,-66,20],[-13,-85,18]];
-export const chapel = [
-  // [x, z, half width, half depth, top]
-  [12,-49,3,3,29], [10,-60,6,9,13], [10,-72,4.5,4,9],
-];
-// Road runs along x=0. Keep the coping east of the verge, with a
-// pedestrian gate beside the tower. Each entry is [x,z,width,depth].
-export const roadHalf = 3;
-export const wallX = roadHalf + 1.1;
+
+// St John the Baptist, from the laser scan: laid out along its own axis, `z`
+// from the porch by the road to the tower at the far end and `x` across it
+// (north is +), heights above the road at the bridge.
+const AXIS = { x: 1.8, z: -53.2, ux: 0.917, uz: -0.398 };
+export const churchTurn = Math.atan2(AXIS.ux, AXIS.uz);
+export const churchAt = (x, z) => [AXIS.x + AXIS.ux * z + AXIS.uz * x, AXIS.z + AXIS.uz * z - AXIS.ux * x];
+export const church = {
+  porch: { x: 4, z: 4.4, w: 8, d: 8.4, base: 0, eave: 5.9, ridge: 10.4 },
+  nave: { x: 4, z: 16, w: 8, d: 15, base: 1.2, eave: 9.7, ridge: 14.3 },
+  choir: { x: 3.7, z: 24.6, w: 5, d: 2.6, base: 2.6, eave: 9.2, ridge: 11.2 },
+  sacristy: { x: -1.7, z: 20.9, w: 3.4, d: 4.8, base: 1.6, eave: 5.2, ridge: 7.6 },
+  tower: { x: -1.65, z: 26.3, w: 5.9, d: 5.9, base: 1.8, eave: 24.9, ridge: 24.9, spire: 35.5 },
+};
+
+// The churchyard wall as mapped, with its gate by the porch.
 export const yard = [
-  [wallX,-66.25,.44,26.5], [wallX,-44.75,.44,8.5], [21,-60,.44,39],
-  ...[-79.5,-40.5].map(z => [(wallX+21)/2,z,21-wallX,.44]),
+  [[4.6, -51.6], [11.8, -46.9], [16, -48.5], [36.4, -55.3], [34.3, -64], [27.4, -81.3], [-.5, -66.9], [-1.1, -62.6]],
 ];
 
-// Varied gables along Triglavska cesta and the lanes behind the lakeside inns.
-// Half-extents also drive the collision boxes and garden exclusions.
-export const houses = [
-  [33,45,7,5,6], [59,67,8,5,8], [84,82,6,5,5], [113,100,8,5,7],
-  [139,117,7,5,5], [167,135,8,5,7], [194,168,6,5,5], [108,137,7,5,6],
-  [59,151,7,5,5], [17,-93,7,5,6], [74,-209,7,5,6], [83,-234,7,5,5],
-  [19,80,11,7,9], [46,93,9,6,7], [78,112,8,5,6], [113,59,6,5,5],
-  [132,74,7,5,6], [160,85,6,4,5], [151,164,8,5,6], [32,144,7,5,5],
-  [92,165,6,4,5], [24,174,7,5,6], [124,178,7,5,5], [45,-184,6,4,5],
-];
-export function villageShapes() {
+/** The church's parts, as buildings for the collisions: { pts, y0, eave, ridge }. */
+const churchShapes = () => Object.values(church).map(({ x, z, w, d, base, eave, ridge }) => {
+  const pts = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, b]) => churchAt(x + (a * w) / 2, z + (b * d) / 2));
+  const [cx, cz] = churchAt(x, z);
+  const out = { pts, y0: base - 1, eave, ridge, kind: 'church' };
+  for (const [k, i] of [['x', 0], ['z', 1]]) {
+    out[k + '0'] = Math.min(...pts.map((p) => p[i]));
+    out[k + '1'] = Math.max(...pts.map((p) => p[i]));
+  }
+  if (ridge > eave) out.gable = { cx, cz, ax: AXIS.ux, az: AXIS.uz, halfW: w / 2, halfL: d / 2 };
+  return out;
+});
+
+/** Solid shapes for the collisions (src/sim/obstacles.js); `ground(x, z)` the terrain's height. */
+export function villageShapes(ground) {
   const box = (name,x,z,w,d,top,base=-12) => ({ name, type:'box', min:[x,base,z-d], max:[x+w,top,z+d] });
   const b = span;
+  // (The wall in short lengths, following the ground.)
+  const wall = yard.flatMap((line) => line.slice(1).flatMap(([bx, bz], i) => {
+    const [ax, az] = line[i];
+    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2);
+    return Array.from({ length: n + 1 }, (_, k) => {
+      const [x, z] = [ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n];
+      const y = ground(x, z);
+      return { name: 'the churchyard wall', type: 'cylinder', x, z, r: .62, y0: y - .5, y1: y + 1.3 };
+    });
+  }));
   return [
     ...b.centres.map(z => ({ ...box('Janezov most',-4,z,8,9,0), bohinjArch:z })),
     ...[-1,1].flatMap(s => [box('the parapet',s*3.75-.25,0,.5,b.halfLength,1,0),
       box('the abutment',-4,s*21,8,3,0)]),
-    ...quay.map(([x,z,d]) => box('the stone bank',x,z,-roadHalf-x,d/2,0)),
-    ...chapel.map(([x,z,w,d,h]) => box('St John the Baptist',x-w,z,2*w,d,h)),
-    ...yard.map(([x,z,w,d]) => box('the churchyard wall',x-w/2,z,w,d/2,1.33,0)),
-    ...houses.map(([x,z,w,d,h]) => box('a village house',x-w,z,2*w,d,h+3.6,0)),
+    ...churchShapes().map((b) => ({ type: 'building', name: 'St John the Baptist', b })),
+    { type: 'cone', name: 'St John the Baptist', x: churchAt(church.tower.x, church.tower.z)[0], z: churchAt(church.tower.x, church.tower.z)[1], r: 2.6, y0: church.tower.eave, h: church.tower.spire - church.tower.eave },
+    ...wall,
+    ...deckShapes(),
   ];
 }
 
-// Groves around the churchyard, river bends and village gardens. Gaps
-// preserve the bridge approaches and the three grass launch corridors.
-export const groves = [
-  [29,-53,10],[38,-77,12],[27,-108,10],[15,-32,6],
-  [-8,-103,5],[-18,-165,7],[-36,-202,11],[-71,-265,16],[-103,-361,22],
-  [78,-57,12],[176,-80,9],[192,-80,8],[111,-31,9],
-  [62,33,10],[95,28,11],[137,45,13],[171,59,15],[195,86,12],
-  [20,54,6],[44,68,6],[24,109,10],[55,111,8],[93,145,6],[49,167,10],
-  [130,151,8],[180,178,11],[205,127,8],[99,191,9],
-  [-31,64,8],[-76,55,10],[-117,63,11],[-139,52,10],
-  [-93,178,13],[-53,186,11],[-134,187,14],
-];
-
-export function gardenSpace(x,z) {
-  if (Math.abs(x)<5 || (x>0 && z>0 && Math.abs(z-46-x*.627)<7)) return false;
-  if (x>0 && (Math.abs(z-125)<5 || Math.abs(z-183)<5 || (z>120 && Math.abs(x-73)<5))) return false;
-  if (x>0 && x<25 && z>-83 && z<-37) return false;
-  return !houses.some(([u,v,w,d]) => Math.abs(x-u)<w+3 && Math.abs(z-v)<d+3);
+/**
+ * The lake's piers and the smaller bridges, as decks: { a, b (ends, [x, z]),
+ * w, y (top), posts, rail, name }.
+ */
+export function decks() {
+  const d = LOCATION.data;
+  const out = [];
+  const level = LOCATION.layout.lake.level;
+  for (const { w, closed, pts } of d?.piers ?? []) {
+    if (Math.hypot(pts[0] + 71.7, pts[1] - 55.9) < 2) continue; // (jetty.js's)
+    const n = pts.length / 2 - 1;
+    // (A closed one is mapped round its edge: its middle line, as a box.)
+    if (closed) {
+      const p = Array.from({ length: n }, (_, i) => [pts[2 * i], pts[2 * i + 1]]);
+      const [cx, cz] = [0, 1].map((k) => p.reduce((s, q) => s + q[k], 0) / n);
+      let [long, at] = [0, 0];
+      p.forEach(([x, z], i) => {
+        const [bx, bz] = p[(i + 1) % n];
+        const l = Math.hypot(bx - x, bz - z);
+        if (l > long) [long, at] = [l, Math.atan2(bz - z, bx - x)];
+      });
+      const [ux, uz] = [Math.cos(at), Math.sin(at)];
+      const along = p.map(([x, z]) => (x - cx) * ux + (z - cz) * uz);
+      const across = p.map(([x, z]) => (z - cz) * ux - (x - cx) * uz);
+      const [a0, a1, c0, c1] = [Math.min(...along), Math.max(...along), Math.min(...across), Math.max(...across)];
+      if ((a1 - a0) * (c1 - c0) > 260 || n > 8) continue; // (a frame of walkways: drawn from its own lines)
+      const m = (c0 + c1) / 2;
+      const at2 = (s) => [cx + ux * s - uz * m, cz + uz * s + ux * m];
+      out.push({ a: at2(a0), b: at2(a1), w: c1 - c0, y: level + 0.55, posts: true, name: 'a pier' });
+    } else {
+      for (let i = 0; i < n; i++) out.push({ a: [pts[2 * i], pts[2 * i + 1]], b: [pts[2 * i + 2], pts[2 * i + 3]], w, y: level + 0.55, posts: true, name: 'a pier' });
+    }
+  }
+  for (const { w, y, pts } of d?.bridges ?? []) out.push({ a: [pts[0], pts[1]], b: [pts[2], pts[3]], w, y, rail: true, name: 'a bridge' });
+  return out.filter(({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 1);
 }
+
+/** The decks as solid shapes: slabs, and a bridge's railings. */
+const deckShapes = () => decks().flatMap(({ a, b, w, y, rail, name }) => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const [ux, uz] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  const slab = (c, half, y0, y1) => {
+    const pts = [[a, -1], [b, -1], [b, 1], [a, 1]].map(([p, s]) => [p[0] - uz * (c + s * half), p[1] + ux * (c + s * half)]);
+    return { type: 'building', name, b: {
+      pts, y0, eave: y1, ridge: y1, kind: 'deck',
+      x0: Math.min(...pts.map((p) => p[0])), x1: Math.max(...pts.map((p) => p[0])),
+      z0: Math.min(...pts.map((p) => p[1])), z1: Math.max(...pts.map((p) => p[1])),
+    } };
+  };
+  return [slab(0, w / 2, y - (rail ? 0.6 : 0.2), y), ...(rail ? [slab(w / 2 - 0.08, 0.08, y, y + 1.05), slab(0.08 - w / 2, 0.08, y, y + 1.05)] : [])];
+});

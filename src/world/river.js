@@ -8,7 +8,7 @@
 // one fades in: two at a time). Glacier melt: milky grey-green, clear only
 // in the last few decimetres at the edge.
 import { BufferGeometry, ShapeUtils, Vector2, Color, DataTexture, DataUtils, Float32BufferAttribute, Group, HalfFloatType, IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, RedFormat, Vector3 } from 'three';
-import { BANK, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
+import { BANK, OUTLET, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
 import { heightAt } from '../sim/terrain.js';
 import { LOCATION } from '../sim/location.js';
 import { addGroundDetail } from './ground.js';
@@ -30,8 +30,9 @@ function stations(step, keep) {
     const a = RIVER[i - 1];
     const b = RIVER[i];
     const t = Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s)));
-    const p = RIVER[Math.max(0, i - 2)];
-    const q = RIVER[Math.min(RIVER.length - 1, i + 1)];
+    if (b.start) { out.push({ s, keep: false }); continue; } // (between one river and the next)
+    const p = a.start ? a : RIVER[Math.max(0, i - 2)];
+    const q = RIVER[i + 1]?.start === false ? RIVER[i + 1] : b;
     // The heading changes evenly from piece to piece.
     const dx = lerp(b.x - p.x, q.x - a.x, t);
     const dz = lerp(b.z - p.z, q.z - a.z, t);
@@ -418,7 +419,7 @@ function edges() {
   const data = new Uint16Array(n * n).fill(DataUtils.toHalfFloat(99));
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      const r = riverAt((i + 0.5) * STEP - half, (j + 0.5) * STEP - half);
+      const r = riverAt((i + 0.5) * STEP - half, (j + 0.5) * STEP - half, true);
       if (r) data[j * n + i] = DataUtils.toHalfFloat(Math.min(99, r.d));
     }
   }
@@ -449,6 +450,8 @@ export function riverGround(isBed) {
       }`,
     cutOut: /* glsl */ `
       float riverOut = max(abs(p.x), abs(p.y)) < ${(RIVER_REACH - 1).toFixed(1)} ? riverEdgeAt(p) : 99.0;
+      ${OUTLET ? `vec2 fromLake = p - vec2(${OUTLET.x.toFixed(3)}, ${OUTLET.z.toFixed(3)});
+      if (dot(fromLake, vec2(${OUTLET.dx.toFixed(5)}, ${OUTLET.dz.toFixed(5)})) < ${isBed ? '-0.02' : '0.02'} && length(fromLake) < ${OUTLET.reach.toFixed(1)}) riverOut = 99.0;` : ''}
       ${isBed ? `if (riverOut > ${BANK.toFixed(1)}) discard;` : `if (riverOut < ${(BANK - 0.3).toFixed(1)}) discard;`}`,
     bankColour: !isBed ? '' : /* glsl */ `
       {

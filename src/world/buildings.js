@@ -8,7 +8,7 @@ import { LOCATION } from '../sim/location.js';
 import { addFacades, surface as S } from './facades.js';
 import { buildingTrim } from './buildingDetails.js';
 import { drawHotel } from './glocknerhof.js';
-import { drawChalet } from './chalet.js';
+import { drawChalet, drawHayrack } from './chalet.js';
 import { RoofPlanes, roofSeed } from './roofSnow.js';
 
 const WALLS = {
@@ -67,6 +67,7 @@ export function buildingsMesh(buildings, site = LOCATION.id, details) {
     seedOf = roofSeed(b);
     if (site === 'glocknerhof' && b.kind === 'hotel' && drawHotel(b, quad, tri, details)) continue;
     if (/^(chalet|station)$/.test(b.kind) && drawChalet(b, quad, tri, rnd)) continue;
+    if (b.kind === 'hayrack' && drawHayrack(b, quad)) continue;
     const span = Math.max(b.x1 - b.x0, b.z1 - b.z0);
     const shed = /industrial|warehouse|hangar|barn|shed|garage/.test(b.kind) ||
       (/commercial|yes/.test(b.kind) && span > 22 && b.ridge - b.y0 < 11);

@@ -105,3 +105,45 @@ export function drawChalet(b, quad, tri, rnd) {
   }
   return true;
 }
+
+/**
+ * A kozolec, the Slovene hayrack: rows of oak posts with bars between them for
+ * the hay to dry on, open all round, under a shingled roof.
+ */
+export function drawHayrack(b, quad) {
+  const g = b.gable;
+  if (!g) return false;
+  const p = (u, y, v) => [g.cx + g.ax * u - g.az * v, y, g.cz + g.az * u + g.ax * v];
+  const box = (u0, u1, y0, y1, v0, v1, colour) => {
+    const ring = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    ring.forEach(([a, c], i) => {
+      const [d, e] = ring[(i + 1) % 4];
+      quad(p(a, y0, c), p(d, y0, e), p(d, y1, e), p(a, y1, c), colour);
+    });
+    quad(...ring.map(([a, c]) => p(a, y1, c)), colour);
+  };
+  const L = g.halfL;
+  const W = g.halfW;
+  const n = Math.max(2, Math.round((2 * L) / 3.6));
+  for (const v of [-W + 0.2, W - 0.2]) {
+    for (let i = 0; i <= n; i++) {
+      const u = -L + 0.2 + ((2 * L - 0.4) * i) / n;
+      box(u - 0.13, u + 0.13, b.y0, b.eave, v - 0.13, v + 0.13, 0x6f5c48);
+    }
+    for (let y = b.y0 + 0.9; y < b.eave - 0.2; y += 0.55) box(-L + 0.2, L - 0.2, y, y + 0.09, v - 0.05, v + 0.05, 0x8a7760);
+    box(-L, L, b.eave - 0.2, b.eave, v - 0.1, v + 0.1, 0x5b4835);
+  }
+  const slope = (b.ridge - b.eave) / W;
+  const [out, end, thick] = [0.7, 0.6, 0.18];
+  const low = b.eave - slope * out;
+  for (const side of [-1, 1]) {
+    const v = side * (W + out);
+    quad(p(-L - end, low + thick, v), p(L + end, low + thick, v), p(L + end, b.ridge + thick, 0), p(-L - end, b.ridge + thick, 0), 0x5b4a3f, S.tile, L, W / 2);
+    quad(p(-L - end, low, v), p(L + end, low, v), p(L + end, b.ridge, 0), p(-L - end, b.ridge, 0), 0x6b5642, S.timber, L, W);
+    quad(p(-L - end, low, v), p(L + end, low, v), p(L + end, low + thick, v), p(-L - end, low + thick, v), 0x4c3826);
+    for (const u of [-L - end, L + end]) quad(p(u, low, v), p(u, b.ridge, 0), p(u, b.ridge + thick, 0), p(u, low + thick, v), 0x4c3826);
+    // Boarded gables, down to the eaves.
+    for (const u of [-L, L]) quad(p(u, b.eave, side * W), p(u, b.eave, 0), p(u, b.ridge, 0), p(u, b.eave, side * W), 0x8a7258, S.timber, W, 1);
+  }
+  return true;
+}

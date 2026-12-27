@@ -320,17 +320,26 @@ const DOLOMITES = {
 
 const BOHINJ = {
   id: 'bohinj', name: 'Lake Bohinj · Slovenia',
-  summary: 'Ribčev Laz at the eastern end of Lake Bohinj. Fly past St John the Baptist and through the twin arches of Janezov most.',
-  credits: 'Map © OpenStreetMap contributors (ODbL, openstreetmap.org/copyright). Terrain via AWS Terrain Tiles, Mapzen / NASA SRTM. Textures by Poly Haven (CC0). Landmark dimensions estimated.',
+  dataUrl: () => import('../locations/bohinj.json?url'),
+  zone: 1,
+  summary: 'The real Lake Bohinj, under the Julian Alps. Take off from the hay meadows at Stara Fužina out over the water, or from the river meadow by St John the Baptist and fly through the twin arches of Janezov most.',
   layout: {
-    bohinj: true, pilot: [-25, 113], takeoff: { x: -31, z: 121, heading: 270 },
-    runway: { x:-75, z:121, length:104, width:16 },
-    field: { x:-75, z:121, r:58 }, pilotPad:null, cars:[],
-    windsock: { x:-39, z:101, height:5 },
+    // A strip mown across the hay meadows at Stara Fužina, out towards the lake.
+    bohinj: true, pilot: [-230, -521], takeoff: { x: -238, z: -512, heading: 270 },
+    runway: { x: -285, z: -512, length: 110, width: 16 },
+    field: { x: -285, z: -512, r: 60 }, pilotPad: null, cars: [],
+    windsock: { x: -250, z: -498, height: 5 },
+    // Levelled for take-offs: there, by the bridge and in the village (launch.js).
+    levels: [
+      { x0: -342, x1: -228, z0: -522, z1: -502, y: -1.1, fade: 26 },
+      { x0: 110, x1: 130, z0: -222, z1: -156, y: -2.4, fade: 14 },
+      { x0: 260, x1: 280, z0: 190, z1: 256, y: 5.7, fade: 18 },
+    ],
     lake: { x:-1838, z:-375, rx:2460, rz:750, angle:0, level:-5, depth:12, alpine:true, bohinj:true },
-    water: { pilot:[-73,27], start:[-77,-9] },
-    cells: [[72,1.5],[216,4],[648,12],[1920,24],[5120,64],[8960,128]],
-    coniferMix: [['spruce',80],['larch',20]],
+    // (From the little beach by the bridge.)
+    water: { pilot: [-6.5, 22.6], start: [-44, -9] },
+    cells: [[96,4],[512,8],[1088,16],[1600,32],[7168,64],[15360,128]],
+    coniferMix: [['spruce',92],['larch',8]],
     alpine: { from: -50 }, haze:.48,
     snowLine: [[1,210,90],[105,1020,100],[180,1820,120],[250,1600,90],[330,650,90]],
   },

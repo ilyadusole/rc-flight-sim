@@ -1,6 +1,7 @@
 import { SCAN_GLSL, villageUniform } from './scans.js';
 import { Float32BufferAttribute, ExtrudeGeometry, Matrix4, Mesh, MeshLambertMaterial, Shape } from 'three';
-import { span, houses, quay, yard, wallX, roadHalf } from '../sim/bohinj.js';
+import { church as plan, churchAt, churchTurn, decks, span, yard } from '../sim/bohinj.js';
+import { heightAt } from '../sim/terrain.js';
 import { Solids } from './solids.js';
 import { addCloudShadows } from './clouds.js';
 import { addSnowCover } from './snow.js';
@@ -42,113 +43,147 @@ function bridge(s) {
   }
   s.box(0,.02,0,48,.05,7.02,'#777372');
   s.at.identity();
-  // Stone retaining wall below the churchyard and the landing.
-  for (const [x,z,d] of quay) {
-    const width = -roadHalf-x;
-    s.box(x+width/2,-3,z,width,5.82,d,'#998b76');
-    s.box(x+width/2,-.04,z,width,.15,d,'#b7ae9e');
-  }
 }
 
-function gable(s,x,z,w,d,h,rise,wall,roof) {
-  s.box(x,(h-1)/2,z,w,h+1,d,wall);
-  const lo = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[x+a*w/2,h,z+b*d/2]);
-  s.prism(lo,lo.map(([u,,v])=>[x+(u-x)*.001,h+rise,v]),wall);
-  for (const sign of [-1,1]) {
-    const a = Math.atan2(rise,w/2);
-    s.box(x+sign*w/4,h+rise/2,z,Math.hypot(w/2,rise)+1,.29,d+1.15,roof,[0,0,-sign*a]);
-    for (let k=-1;k<=1;k++) {
-      const v = z+k*d*.29;
-      s.box(x+sign*w*.5,h*.51,v,.16,h*.34,1.15,dark);
-      s.box(x+sign*w*.51,h*.51,v,.18,h*.34,.07,wall);
-    }
+// (Parts are laid out in the church's own frame: src/sim/bohinj.js.)
+function drawChurch(s) {
+  const frame = new Matrix4().makeRotationY(churchTurn).setPosition(...((p) => [p[0], 0, p[1]])(churchAt(0, 0)));
+  const local = new Matrix4();
+  s.at.copy(frame);
+  const { porch, nave, choir, sacristy, tower } = plan;
+  // Nave and choir: thick white walls under steep, dark shingled roofs.
+  for (const [p, wall, over] of [[nave, plaster, .9], [choir, '#f4ead4', .4]]) {
+    const h = p.eave;
+    s.box(p.x, (h + p.base) / 2 - .6, p.z, p.w, h - p.base + 1.2, p.d, wall);
+    roof(s, p, over, wall);
   }
-  s.box(x,h+rise+.12,z,.29,.25,d+1.28,roof);
-}
-
-function church(s) {
-  gable(s,10,-60,11,17,6.3,6.4,plaster,slate);
-  gable(s,10,-72,8,8,5.2,3.9,'#eedec1',slate);
-  s.box(10,3,-76,.16,3,.2,dark);
-  s.box(10,3,-76,1.2,2.8,.16,dark);
-  s.box(12,9.3,-49,5.8,19,5.8,plaster);
-  for (const h of [7,12.5,18.7]) s.box(12,h,-49,6.05,.23,6.05,'#b88864');
-  for (let i=0;i<4;i++) {
-    s.at.makeRotationY(i*Math.PI/2).setPosition(12,0,-49);
-    for (let j=0;j<37;j++) {
-      const w=j%2?.54:.32;
-      s.box(2.92-w/2,j*.5+.23,2.92,w,.39,.09,trim);
-      s.box(-2.92+w/2,j*.5+.23,2.92,w,.39,.09,trim);
-    }
-    for (const x of [-.64,.64]) {
-      s.box(x,15.75,2.93,1,2.35,.13,trim);
-      s.box(x,15.75,3,.72,2.16,.12,dark);
-      for (let j=0;j<7;j++) s.box(x,14.87+j*.29,3.08,.74,.08,.08,'#735343');
-    }
-    s.box(0,10,2.92,.46,.92,.1,dark);
+  // The open porch: a roof on stout piers, low walls between them.
+  roof(s, porch, .8, plaster);
+  for (const x of [porch.x - 3.7, porch.x + 3.7]) {
+    for (let k = 0; k < 4; k++) s.box(x, porch.eave / 2 - .5, .5 + k * 2.6, .62, porch.eave + 1, .62, plaster);
+    s.box(x, porch.eave - .3, porch.z, .5, .6, porch.d, dark);
+    s.box(x, .5, porch.z, .5, 2, porch.d, plaster);
   }
+  for (const x of [porch.x - 1.4, porch.x + 1.4]) s.box(x, porch.eave / 2 - .5, .5, .62, porch.eave + 1, .62, plaster);
+  s.box(porch.x, .4, porch.z, porch.w - .4, .3, porch.d, '#a59c8a');
+  s.box(porch.x, 2.6, nave.z - nave.d / 2 - .04, 1.7, 3.6, .14, '#54341f');
+  // The sacristy leans on the south wall.
+  s.box(sacristy.x, (sacristy.eave + sacristy.base) / 2 - .5, sacristy.z, sacristy.w, sacristy.eave - sacristy.base + 1, sacristy.d, plaster);
+  s.box(sacristy.x - .1, 6.45, sacristy.z, 4.35, .22, sacristy.d + .7, slate, [0, 0, Math.atan2(sacristy.ridge - sacristy.eave, sacristy.w)]);
+  // Pointed windows along the south wall, and the faded St Christopher
+  // painted between them, tall enough to be seen from across the water.
+  for (const z of [10.6, 17.4]) {
+    s.box(-.05, 6, z, .16, 3, .95, '#c9b99a');
+    s.box(-.09, 5.9, z, .16, 2.6, .6, '#2f3336');
+    s.box(8.05, 6, z, .16, 3, .95, '#c9b99a');
+    s.box(8.09, 5.9, z, .16, 2.6, .6, '#2f3336');
+  }
+  s.box(-.05, 5.4, 14, .12, 6.4, 2.9, '#c08a63');
+  s.box(-.08, 5.4, 14, .12, 6, 2.5, '#d9c096');
+  s.box(-.11, 4.7, 13.9, .12, 4.4, 1.2, '#8d4a3c');
+  s.box(-.13, 5.6, 14.35, .12, 1.9, .7, '#7c8a8f');
+  s.box(-.13, 7.5, 13.9, .12, .7, .6, '#caa27c');
+  // The tower: white, with painted corner stones and string courses.
+  s.box(tower.x, (tower.eave + tower.base) / 2 - .6, tower.z, tower.w, tower.eave - tower.base + 1.2, tower.d, plaster);
+  const rise = tower.eave - tower.base;
+  for (const h of [.33, .6, .82]) s.box(tower.x, tower.base + h * rise, tower.z, tower.w + .24, .22, tower.d + .24, '#b88864');
+  s.box(tower.x, tower.eave - .1, tower.z, tower.w + .7, .4, tower.d + .7, '#d9c9ac');
+  for (let i = 0; i < 4; i++) {
+    local.makeRotationY((i * Math.PI) / 2).setPosition(tower.x, 0, tower.z);
+    s.at.copy(frame).multiply(local);
+    const e = tower.w / 2;
+    for (let j = 0; j < rise / .55 - 1; j++) {
+      const w = j % 2 ? .62 : .38;
+      for (const k of [-1, 1]) s.box(k * (e - w / 2), tower.base + j * .55 + .3, e, w, .43, .09, trim);
+    }
+    for (const x of [-.72, .72]) {
+      s.box(x, 21.6, e, 1.08, 2.6, .13, trim);
+      s.box(x, 21.6, e + .06, .76, 2.35, .12, dark);
+      for (let j = 0; j < 7; j++) s.box(x, 20.6 + j * .32, e + .13, .78, .08, .08, '#735343');
+    }
+    s.box(0, 13.4, e, .5, 1.3, .1, dark);
+    s.box(0, 18.1, e + .02, 1.9, 1.9, .1, '#efe3c6');
+    s.box(0, 18.1, e + .06, 1.6, 1.6, .1, '#3c3f45');
+  }
+  // Its spire: a broad skirt, an onion and a lantern.
+  s.at.copy(frame);
+  const y = tower.eave;
+  const stack = [[0, 4.6], [.7, 3.9], [2.2, 2.6], [2.9, 1.75], [3.5, 1.7], [4.4, 2.05], [5.2, 1.95], [5.9, 1.3], [6.4, .85], [6.6, .95], [7.6, .8], [7.9, 1], [8.5, .5], [9.6, .1]];
+  for (let i = 1; i < stack.length; i++) {
+    const [[a, r], [b, t]] = [stack[i - 1], stack[i]];
+    const sides = i <= 2 ? 4 : 12;
+    // (Four-sided skirts sit square on the tower.)
+    local.makeRotationY(i <= 2 ? Math.PI / 4 : 0).setPosition(tower.x, 0, tower.z);
+    s.at.copy(frame).multiply(local);
+    s.bar([0, y + a, 0], [0, y + b, 0], r, i === 10 ? dark : slate, sides, t);
+  }
+  s.at.copy(frame);
+  s.bar([tower.x, y + 9.4, tower.z], [tower.x, y + 11.2, tower.z], .07, '#967539');
+  s.box(tower.x, y + 10.6, tower.z, 1, .1, .1, '#967539');
+  s.ball(tower.x, y + 9.7, tower.z, .28, '#e7b64c');
   s.at.identity();
-  const stack = [[18.75,5.25],[19.4,3.85],[20.7,2.25],[21.1,1.48],[21.8,2.08],
-    [22.6,2.16],[23.35,1.86],[24,1.11],[24.4,.82],[24.55,1.24],[25.7,1.1],
-    [26.1,1.46],[26.6,.69],[27.9,.06]];
-  for (let i=1;i<stack.length;i++) {
-    const [a,r]=stack[i-1], [b,t]=stack[i];
-    s.bar([12,a,-49],[12,b,-49],r,i===10?dark:slate,i<=3?4:12,t);
+  // The churchyard wall, stepping up with the ground under a slate coping.
+  for (const line of yard) {
+    line.slice(1).forEach(([bx, bz], i) => {
+      const [ax, az] = line[i];
+      const length = Math.hypot(bx - ax, bz - az);
+      const n = Math.ceil(length / 2.4);
+      const turn = -Math.atan2(bz - az, bx - ax);
+      for (let k = 0; k < n; k++) {
+        const t = (k + .5) / n;
+        const [x, z] = [ax + (bx - ax) * t, az + (bz - az) * t];
+        const g = heightAt(x, z);
+        s.box(x, g + .3, z, length / n + .02, 1.8, .44, '#e3ddc3', [0, turn, 0]);
+        s.box(x, g + 1.27, z, length / n + .06, .15, .58, slate, [0, turn, 0]);
+      }
+    });
   }
-  s.bar([12,27.8,-49],[12,29.6,-49],.064,'#967539');
-  s.box(12,29,-49,.1,.1,1.13,'#967539');
-  s.ball(12,27.93,-49,.26,'#e7b64c');
-  for (const [x,z,w,d] of yard) {
-    s.box(x,.59,z,w,1.18,d,'#e3ddc3');
-    s.box(x,1.25,z,w+.12,.16,d+.12,slate);
-  }
-  for (const z of [-53,-48.5]) {
-    s.box(wallX,.95,z,.6,1.9,.58,plaster);
-    s.box(wallX,1.95,z,.78,.16,.78,slate);
-  }
-  s.box(6,.025,-50.75,6,.05,3.8,'#c1b39d');
-  s.box(3.38,.04,-60,.76,.08,43,'#b8ae99');
 }
 
-function chalet(s,[x,z,w,d,h],i) {
-  const timber = ['#583626','#774d32','#554135'][i%3];
-  const stucco = ['#f8e9d4','#ead6b1','#f6eee3','#c99c76','#fff7df'][i%5];
-  const roof = [slate,'#854431','#6e5142',slate][i%4];
-  const turn = i%3 === 2;
-  const half = turn ? w : d, length = turn ? d : w;
-  s.at.makeRotationY(turn ? 0 : Math.PI/2).setPosition(x,0,z);
-  gable(s,0,0,2*half,2*length,h,3.6,stucco,roof);
-  s.box(1.8,h+2.45,2,.84,3,.9,plaster);
-  s.box(1.8,h+4,2,1,.2,1.1,slate);
-  // Projecting timber balconies, shuttered end windows and attic vents.
-  for (const side of [-1,1]) {
-    const end = side*(length+.08);
-    s.box(0,1.25,end,1.55,2.5,.17,timber);
-    s.box(0,h+.83,end,1.22,1.32,.17,dark);
-    for (const a of [-1,1]) {
-      const u = a*half*.57;
-      s.box(u,1.72,end,1.45,1.58,.17,'#384245');
-      s.box(u,h-1.36,end,1.45,2.23,.17,dark);
-      for (const k of [-1,1]) s.box(u+k*.96,1.72,end,.4,1.69,.21,timber);
-    }
-    s.box(0,h-2.42,end+side*.56,half*1.8,.21,1.48,timber);
-    s.box(0,h-1.89,end+side*1.22,half*1.8,.88,.16,timber);
-    s.box(0,h-1.4,end+side*1.22,half*1.83,.12,.23,'#996e46');
-    if (i%3!==1) s.box(0,h-1.77,end+side*1.4,half*.93,.26,.28,i%2?'#b23c40':'#bf572f');
-  }
-  // Hotel galleries run along the long faces overlooking the lake.
-  if (h >= 7) for (const a of [-1,1]) {
-    for (let floor=h-2.8; floor>2; floor-=2.8) {
-      s.box(a*(half+.65),floor,0,1.55,.22,length*2,timber);
-      s.box(a*(half+1.36),floor+.55,0,.14,.89,length*2,timber);
-      for (let k=-2;k<=2;k++) {
-        const v = k*length*.38;
-        s.box(a*(half+.06),floor+1.09,v,.18,1.96,1.42,'#293535');
-        s.box(a*(half+1.45),floor+.95,v,.31,.26,1.6,k%2?'#a43632':'#ab493b');
+/** Wooden piers on posts, and the smaller bridges: a deck and railings. */
+function drawDecks(s) {
+  for (const { a, b, w, y, posts, rail } of decks()) {
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    const l = Math.hypot(dx, dz);
+    const turn = [0, -Math.atan2(dz, dx), 0];
+    const at = (t, o) => [a[0] + dx * t - (dz / l) * o, a[1] + dz * t + (dx / l) * o];
+    if (posts) {
+      const n = Math.max(1, Math.round(l / .5));
+      for (let k = 0; k < n; k++) {
+        const [x, z] = at((k + .5) / n, 0);
+        s.box(x, y - .04, z, l / n - .02, .08, w, ['#8d8474', '#80776a', '#978d7b'][(k * 7) % 3], turn);
+      }
+      for (let k = 0; k <= Math.ceil(l / 3); k++) {
+        for (const o of [-w / 2 + .1, w / 2 - .1]) {
+          const [x, z] = at(k / Math.ceil(l / 3), o);
+          s.bar([x, Math.min(y - .5, heightAt(x, z) - .3), z], [x, y + .02, z], .09, '#6a5f4f', 6);
+        }
+      }
+    } else {
+      const [x, z] = at(.5, 0);
+      s.box(x, y - .05, z, l + .6, .1, w - .5, '#6f6c67', turn);
+      s.box(x, y - .32, z, l + .6, .5, w, '#a39c8e', turn);
+      if (rail) for (const o of [-w / 2 + .08, w / 2 - .08]) {
+        const [u, v] = at(.5, o);
+        for (const h of [.55, 1]) s.box(u, y + h, v, l + .4, .09, .07, '#6b513a', turn);
+        for (let k = 0; k <= Math.ceil(l / 2); k++) {
+          const [p, q] = at(k / Math.ceil(l / 2), o);
+          s.box(p, y + .5, q, .11, 1.05, .11, '#5e4632', turn);
+        }
       }
     }
   }
-  s.box(0,.012,0,2*half+2,.024,2*length+3,'#ae9d83');
+}
+
+/** A part's roof, its ridge along z, out over the walls by `over`, and the gables under it. */
+function roof(s, { x, z, w, d, eave, ridge }, over, wall) {
+  const rise = ridge - eave;
+  const lo = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[x+a*w/2,eave,z+b*d/2]);
+  s.prism(lo,lo.map(([u,,v])=>[x+(u-x)*.001,ridge,v]),wall);
+  const a = Math.atan2(rise,w/2);
+  const run = w/2+over;
+  for (const sign of [-1,1]) s.box(x+sign*run/2,ridge-run/2*Math.tan(a)+.12,z,run/Math.cos(a)+.1,.26,d+.7,slate,[0,0,-sign*a]);
+  s.box(x,ridge+.26,z,.3,.2,d+.74,slate);
 }
 
 // Tag each solid with a scan layer, tile size in metres and relief ratio.
@@ -202,23 +237,8 @@ export function village() {
   const s = new VillageSolids();
   bridge(s);
   s.masonry = false;
-  church(s);
-  houses.forEach((home,i) => chalet(s,home,i));
-  s.at.identity();
-  s.box(0,.02,-135,2*roadHalf,.04,222,'#817e78');
-  s.box(0,.02,110,6,.04,172,'#817e78');
-  // Narrow lanes linking the two rows behind the waterfront.
-  s.box(49,.015,125,98,.03,4,'#817e78');
-  s.box(72,.015,183,144,.03,4,'#817e78');
-  s.box(73,.015,154,4,.03,58,'#817e78');
-  s.box(142,.015,166,4,.03,34,'#817e78');
-  s.box(77,.02,94,185,.04,7,'#817e78',[0,-.56,0]);
-  // Pavement, footpaths and a few links between the village lanes.
-  s.box(4.08,.05,114,2,.1,161,'#bab1a3');
-  s.box(33,.014,98,2,.028,54,'#bbaa92');
-  s.box(97,.014,70,2,.028,66,'#bbaa92');
-  s.box(131,.014,87,3,.028,76,'#bbaa92',[0,-.56,0]);
-  s.box(77,.014,94,185,.028,10,'#afa89b',[0,-.56,0]);
+  drawChurch(s);
+  drawDecks(s);
   const mesh = new Mesh(s.geometry(),material());
   mesh.receiveShadow = mesh.castShadow = true;
   return mesh;

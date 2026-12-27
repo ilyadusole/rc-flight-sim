@@ -8,7 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
-import { valley } from './bohinjTerrain.js';
+import { withLake } from './bohinj.js';
 import { alpineHeight } from './dolomites.js';
 import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
@@ -175,6 +175,13 @@ function realHeight(x, z) {
     const s = Math.min(1, Math.hypot(dx, dz) / f.fade);
     h *= s * s * (3 - 2 * s);
   }
+  // Other strips levelled out of the ground, each to its own height.
+  for (const f of LOCATION.layout.levels ?? []) {
+    const d = Math.hypot(Math.max(f.x0 - x, 0, x - f.x1), Math.max(f.z0 - z, 0, z - f.z1));
+    if (d >= f.fade) continue;
+    const s = d / f.fade;
+    h = f.y + (h - f.y) * s * s * (3 - 2 * s);
+  }
   if (LOCATION.data?.ski) for (const strip of strips) {
     const dx = Math.max(0, Math.abs(x - strip.x) - strip.halfWidth);
     const dz = Math.max(0, z - strip.z - 8, strip.z - strip.length - z);
@@ -187,7 +194,7 @@ function realHeight(x, z) {
 
 /** The terrain shape, before it is sampled onto the grid. */
 function shapeHeight(x, z) {
-  if (LOCATION.layout.bohinj) return valley(x,z) + lakeCarve(x,z);
+  if (LOCATION.layout.bohinj) return withLake(x, z, realHeight(x, z), LOCATION.layout.lake.level);
   if (LOCATION.layout.dolomites) return alpineHeight(x, z, fbm);
   return LOCATION.data ? realHeight(x, z) : homeHeight(x, z);
 }
@@ -201,7 +208,7 @@ function shapeHeight(x, z) {
 // 7 km in 25 m cells; a site with mountains baked round it covers them, in
 // cells the size of their grid's.
 const FAR = LOCATION.data?.far;
-export const TERRAIN_SIZE = FAR ? (FAR.n - 1) * FAR.cell : LOCATION.layout.bohinj ? 17920 : 7000;
+export const TERRAIN_SIZE = FAR ? (FAR.n - 1) * FAR.cell : 7000;
 const CELL = FAR ? FAR.cell : 25;
 // A site can have finer cells near the middle and coarser ones far off:
 // layout.cells, [[out to, cell], ...] in metres. The same lines run right

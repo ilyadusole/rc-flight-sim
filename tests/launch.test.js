@@ -19,7 +19,7 @@ for (const field of ['home', 'waterbeach', 'impington', 'glocknerhof', 'dolomite
     // Every field loads its own terrain grid at module initialisation.
     vi.resetModules();
     const { setLocation } = await import('../src/sim/location.js');
-    setLocation(field, ['home', 'dolomites', 'bohinj'].includes(field) ? null : JSON.parse(readFileSync(`src/locations/${field}.json`, 'utf8')));
+    setLocation(field, ['home', 'dolomites'].includes(field) ? null : JSON.parse(readFileSync(`src/locations/${field}.json`, 'utf8')));
     const { physicsGround: ground, SURFACES } = await import('../src/sim/terrain.js');
     const { Obstacles } = await import('../src/sim/obstacles.js');
     const { Aircraft } = await import('../src/sim/aircraft.js');
