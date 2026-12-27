@@ -116,6 +116,34 @@ describe('drawing times', () => {
     expect(blind.report()).toContain('not measurable');
   });
 
+  it('explains the longest frames', () => {
+    const { world, renderer, draw } = setup();
+    const perf = quiet(new Perf(renderer, world));
+    const real = performance.now;
+    let t = 1000;
+    performance.now = () => t;
+    try {
+      perf.setMode('times');
+      for (let i = 0; i < 80; i++) {
+        perf.begin('Flight');
+        t += 2;
+        perf.mark('Drawing the view', true);
+        draw();
+        t += i === 40 ? 30 : 4;
+        if (i === 40) perf.note('grass laid out afresh');
+        perf.mark('Sound');
+        perf.end(true);
+        t += 10;
+      }
+    } finally {
+      performance.now = real;
+    }
+    const text = perf.report();
+    expect(text).toContain('Longest frames');
+    expect(text).toMatch(/42: 32 in the game \(Drawing the view 30, Flight 2\.0.*10 waiting or in the browser · grass laid out afresh/);
+    expect(text.split('Longest frames')[1].trim().split('\n')).toHaveLength(2); // (heading's end, and the one)
+  });
+
   it('leaves the renderer as it was when off', () => {
     const { world, renderer, draw, plain, queries } = setup();
     const perf = quiet(new Perf(renderer, world));
@@ -133,6 +161,7 @@ describe('drawing times', () => {
     expect(heldBackBy({ frame: 30, cpu: 27, gpu: 9 })).toMatch(/processor/);
     expect(heldBackBy({ frame: 16.7, cpu: 4, gpu: 5 })).toMatch(/^nothing/);
     expect(heldBackBy({ frame: 30, cpu: 5, gpu: null })).toMatch(/screen/);
+    expect(heldBackBy({ frame: 16.9, cpu: 12, gpu: null })).toMatch(/^nothing/);
   });
 });
 

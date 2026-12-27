@@ -31,6 +31,7 @@ export class BuildingDetails {
     const mesh = this.mesh = new InstancedMesh(new BoxGeometry(), material, capacity);
     mesh.receiveShadow = true;
     mesh.userData.kind = 'buildingTrim';
+    mesh.setColorAt(0, new Color()); // (its shader is made while loading, and has to know there are colours)
     mesh.count = 0;
     mesh.raycast = () => {}; // Editor selects the original building.
   }
@@ -41,7 +42,7 @@ export class BuildingDetails {
 
   update(camera, zoom = 1) {
     const range = this.radius * Math.min(1.6, Math.max(.75, zoom));
-    if (this.at.distanceToSquared(camera) < 16 && Math.abs(range - this.range) < 3) return;
+    if (this.at.distanceToSquared(camera) < 16 && Math.abs(range - this.range) < 3) return false;
     this.at.copy(camera);
     this.range = range;
     for (const bin of this.bins) bin.length = 0;
@@ -89,10 +90,15 @@ export class BuildingDetails {
         mesh.setColorAt(mesh.count++, part.colour);
       }
     }
-    if (!mesh.count) return;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (!mesh.count) return true;
+    for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+      if (!a) continue;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, mesh.count * a.itemSize);
+      a.needsUpdate = true;
+    }
     mesh.computeBoundingSphere();
+    return true;
   }
 
   dispose() {

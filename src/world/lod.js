@@ -102,13 +102,15 @@ export function addLodFade(material, far) {
 
 /** Send only the first `count` instances of an attribute to the GPU, not its whole (site-sized) buffer. */
 function send(attribute, count) {
-  if (!attribute) return;
+  // (None: leave it. To WebGL a length of 0 means all of it.)
+  if (!attribute || !count) return;
   attribute.clearUpdateRanges();
   attribute.addUpdateRange(0, count * attribute.itemSize);
   attribute.needsUpdate = true;
 }
 
 const _pv = new Matrix4();
+const _v = new Vector3();
 /**
  * What a camera sees, to leave out the detailed trees that are out of view
  * (three.js can only leave out a whole mesh: every tree of a kind at once).
@@ -116,13 +118,22 @@ const _pv = new Matrix4();
 export class ViewCone {
   constructor() {
     this.frustum = new Frustum();
-    this.dir = new Vector3();
+    this.dir = new Vector3(); // the way it faces
+    this.focus = new Vector3(); // ... and the way you're looking: at the plane
   }
 
-  set(camera) {
+  /** `subject`: what you're watching (the plane), if it's some way off. */
+  set(camera, subject = null) {
     _pv.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
     this.frustum.setFromProjectionMatrix(_pv);
-    this.dir.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
+    this.dir.setFromMatrixColumn(camera.matrixWorld, 2).normalize().negate();
+    this.focus.copy(this.dir);
+    if (subject) {
+      _v.setFromMatrixPosition(camera.matrixWorld).subVectors(subject, _v);
+      const d = _v.length();
+      // (Not if it's beside or behind you, as for a moment after a crash.)
+      if (d > 10 && _v.dot(this.dir) > 0.7 * d) this.focus.copy(_v).divideScalar(d);
+    }
     return this;
   }
 
@@ -145,6 +156,23 @@ export class ViewCone {
  */
 const BEYOND = 0.25;
 const TURN = Math.cos((10 * Math.PI) / 180);
+
+/**
+ * Trees are drawn in detail furthest out round the plane, where you're
+ * looking, and not so far towards the edge of the view: [cosine of the angle
+ * from there, times the usual range].
+ */
+const FOCUS = [[Math.cos((9 * Math.PI) / 180), 1.25], [Math.cos((22 * Math.PI) / 180), 1], [Math.cos((42 * Math.PI) / 180), 0.6]];
+const REFOCUS = Math.cos((5 * Math.PI) / 180); // looking this much further round: choose again
+export function focusRange(cos) {
+  for (let k = 1; k < FOCUS.length; k++) {
+    const [c0, r0] = FOCUS[k - 1];
+    const [c1, r1] = FOCUS[k];
+    if (cos >= c0) return r0;
+    if (cos > c1) return r1 + ((r0 - r1) * (cos - c1)) / (c0 - c1);
+  }
+  return FOCUS.at(-1)[1];
+}
 
 export class CrownLod {
   /**
@@ -169,6 +197,7 @@ export class CrownLod {
     this.solid = o.solid.map((g) => new InstancedMesh(g, o.solidMat, n));
     this.meshes = [...this.leafy, ...this.solid];
     for (const m of this.meshes) {
+      m.setColorAt(0, _c); // (its shader is made while loading, and has to know there are colours)
       m.count = 0;
       // Per instance: when it began fading in (+) or out (-).
       m.geometry.setAttribute('aLod', new InstancedBufferAttribute(new Float32Array(n), 1));
@@ -199,6 +228,12 @@ export class CrownLod {
     this.near = []; // the ones drawn in detail (or fading), in view or not
     this.shown = new Uint8Array(items.length).fill(1); // ... and those of them drawn
     this.facing = null; // which way the camera faced when they were chosen
+    this.focus = null; // which way you were looking when the levels were
+    // Where each one's picture is drawn (its slot, or -1), as sent to the GPU:
+    // when a few trees change, only theirs are sent again.
+    this.farSlot = new Int32Array(items.length).fill(-1);
+    this.farLod = new Float64Array(items.length);
+    this.farList = this.solid.map(() => []); // by shape: the item in each slot
     // Bounds of the whole set, for culling: worked out once (re-sorting
     // often, recomputing them each time would be the slow part).
     const box = new Box3();
@@ -273,6 +308,7 @@ export class CrownLod {
     if (!e.mesh) {
       const geo = e.geo();
       const m = new InstancedMesh(geo, e.mat, e.n);
+      m.setColorAt(0, _c); // (as above)
       m.count = 0;
       m.userData.role = e.role;
       // (Fades with its crown, for the plain branches.)
@@ -283,6 +319,37 @@ export class CrownLod {
       this.o.wood.added?.(m);
     }
     return e.mesh;
+  }
+
+  /**
+   * Make one kind of wood that hasn't been needed yet, those standing nearest
+   * first: it takes long enough to be a hitch in the middle of a flight.
+   * Returns false once they're all made.
+   */
+  prepare() {
+    if (!this.o.wood) return false;
+    if (!this.toMake) {
+      const near = new Map(); // entry -> how far off the nearest is
+      const [x, z] = this.at ?? [0, 0];
+      for (const [map, keys] of [[this.plainWood, this.plainKey], [this.closeWood, this.closeKey], [this.closeTrunk, this.trunkKey]]) {
+        this.pos.forEach(([px, pz], i) => {
+          const e = map.get(keys[i]);
+          if (!e) return;
+          const d = (px - x) ** 2 + (pz - z) ** 2;
+          if (d < (near.get(e)?.d ?? Infinity)) near.set(e, { d, map, key: keys[i] });
+        });
+      }
+      this.toMake = [...near.values()].sort((a, b) => b.d - a.d);
+    }
+    while (this.toMake.length) {
+      const { map, key } = this.toMake.pop();
+      if (map.get(key).mesh) continue;
+      this.preparing = true;
+      this.woodMesh(map, key);
+      this.preparing = false;
+      return true;
+    }
+    return false;
   }
 
   /** The time of year (day 1-366): each tree's colour and leaf fall, for its species. */
@@ -306,22 +373,28 @@ export class CrownLod {
   /**
    * Re-sort on camera movement, a change of focal length, or fade completion.
    * `view` (ViewCone): what the camera sees; the detailed trees out of it are
-   * left out. Without it they're all drawn (for the shadow map, the editor).
+   * left out, and the detail reaches furthest where you're looking. Without
+   * it, or with `all`, none are left out (for the editor; the shadow map).
    * Returns whether any tree changed its level of detail.
    */
-  update(x, z, force = false, y = this.at?.[2] ?? 0, zoom = this.at?.[3] ?? 1, view = null) {
+  update(x, z, force = false, y = this.at?.[2] ?? 0, zoom = this.at?.[3] ?? 1, view = null, all = !view) {
     const t = now();
     lodFadeUniforms.uLodTime.value = t;
     const moved = !this.at || Math.hypot(x - this.at[0], z - this.at[1], y - this.at[2]) > this.radius * 0.03
-      || Math.abs(zoom - this.at[3]) > 0.08 * this.at[3];
+      || Math.abs(zoom - this.at[3]) > 0.08 * this.at[3]
+      || !view !== !this.focus || (view && view.focus.dot(this.focus) < REFOCUS);
+    const clip = all ? null : view;
     // (Fades run in the shaders by the clock: one more re-sort when they've
     // finished, to drop the faded-out copies, not one every frame.)
     const fadeDone = this.fadingUntil > 0 && t > this.fadingUntil + 0.05;
     if (!force && !moved && !fadeDone) {
-      if (this.near.length && this.#turned(view)) this.#fillNear(t, view);
+      if (this.near.length && this.#turned(clip)) this.#fillNear(t, clip);
       return false;
     }
-    if (moved || force) this.at = [x, z, y, zoom];
+    if (moved || force) {
+      this.at = [x, z, y, zoom];
+      this.focus = view ? (this.focus ?? new Vector3()).copy(view.focus) : null;
+    }
     if (fadeDone) this.fadingUntil = 0;
     const [cx, cz, cy, scale] = this.at;
     // A little either way, so a tree on the edge doesn't keep swapping.
@@ -332,6 +405,8 @@ export class CrownLod {
     // range so tracking a distant plane never expands the instance budget.
     const minScale2 = Math.max(0.42 ** 2, closeSort2 / r2in);
     const zoom2 = scale * scale;
+    const f = this.focus;
+    const most2 = r2out * (f ? FOCUS[0][1] ** 2 : 1); // none beyond this
     // First, just see whether anything changes tier: rewriting every
     // instance (and sending it all to the GPU again) only when one does.
     this.isClose ||= this.items.map(() => false);
@@ -341,8 +416,12 @@ export class CrownLod {
       const dx = p[0] - cx, dz = p[1] - cz, dy = p[2] - cy;
       const horizontal = dx * dx + dz * dz;
       const d2 = horizontal + dy * dy;
-      const size2 = Math.min(1, Math.max(minScale2, p[3] * zoom2));
-      const leafy = d2 < (this.isLeafy[i] ? r2out : r2in) * size2;
+      let leafy = false;
+      if (d2 < most2) {
+        let size2 = Math.min(1, p[3] * zoom2);
+        if (f) size2 *= focusRange((dx * f.x + dy * f.y + dz * f.z) / (Math.sqrt(d2) || 1)) ** 2;
+        leafy = d2 < (this.isLeafy[i] ? r2out : r2in) * Math.max(minScale2, size2);
+      }
       // The trunk and crown shaders switch at their respective origins.
       const close = d2 < closeSort2 || !!(this.tm && horizontal + (this.tm[i].elements[13] - cy) ** 2 < closeSort2);
       // Keep the decision for the upload pass, without per-frame allocations.
@@ -350,7 +429,7 @@ export class CrownLod {
       if (leafy !== this.isLeafy[i] || close !== this.isClose[i]) changed = true;
     }
     if (!changed) {
-      if (this.near.length && this.#turned(view)) this.#fillNear(t, view);
+      if (this.near.length && this.#turned(clip)) this.#fillNear(t, clip);
       return false;
     }
     this.near.length = 0;
@@ -365,8 +444,8 @@ export class CrownLod {
       this.isClose[i] = !!(this.nextTier[i] & 2);
       if (this.nextTier[i] || t - this.since[i] < FADE_TIME) this.near.push(i);
     }
-    this.#fillFar(t);
-    this.#fillNear(t, view);
+    this.#fillFar(t, force);
+    this.#fillNear(t, clip);
     return true;
   }
 
@@ -374,12 +453,17 @@ export class CrownLod {
     const k = this.shape[i];
     const mesh = meshes[k];
     const slot = counts[k]++;
+    this.#write(mesh, slot, i, lod);
+    return slot;
+  }
+
+  #write(mesh, slot, i, lod) {
     mesh.setMatrixAt(slot, this.m[i]);
     mesh.setColorAt(slot, _c.copy(this.col[i]));
-    mesh.geometry.attributes.aLod.array[slot] = lod;
-    mesh.geometry.attributes.aBare.array[slot] = this.bare[i];
-    mesh.geometry.attributes.aSpecies.array[slot] = this.leafRow[i];
-    return slot;
+    const { aLod, aBare, aSpecies } = mesh.geometry.attributes;
+    aLod.array[slot] = lod;
+    aBare.array[slot] = this.bare[i];
+    aSpecies.array[slot] = this.leafRow[i];
   }
 
   #send(meshes, counts) {
@@ -391,18 +475,68 @@ export class CrownLod {
     });
   }
 
-  /** The pictures: every tree further off, whichever way you look (they cost next to nothing). */
-  #fillFar(t) {
-    const counts = this.solid.map(() => 0);
+  /**
+   * The pictures: every tree further off, whichever way you look (they cost
+   * next to nothing). `all`: write every one afresh (their colours changed).
+   */
+  #fillFar(t, all) {
+    if (all) {
+      for (const list of this.farList) list.length = 0;
+      this.farSlot.fill(-1);
+    }
+    this.touched ??= this.solid.map(() => new Set()); // slots to send
+    for (const s of this.touched) s.clear();
     for (let i = 0; i < this.items.length; i++) {
       const leafy = this.isLeafy[i];
       const s = this.since[i];
-      if (leafy && t - s >= FADE_TIME) continue;
-      const slot = this.#put(this.solid, counts, i, leafy ? -s : s);
-      // Where the editor moves it: the one it is becoming.
-      if (!leafy) this.o.onDraw(this.items[i], this.solid[this.shape[i]], slot);
+      const slot = this.farSlot[i];
+      if (leafy && t - s >= FADE_TIME) {
+        if (slot >= 0) this.#dropFar(i, slot);
+        continue;
+      }
+      const lod = leafy ? -s : s;
+      if (slot >= 0 && this.farLod[i] === lod) continue;
+      const k = this.shape[i];
+      const list = this.farList[k];
+      const at = slot >= 0 ? slot : list.length;
+      list[at] = i;
+      this.#putFar(i, at, lod);
     }
-    this.#send(this.solid, counts);
+    this.solid.forEach((m, k) => {
+      m.count = this.farList[k].length;
+      m.boundingSphere = this.sphere;
+      const { aLod, aBare, aSpecies } = m.geometry.attributes;
+      const parts = [aLod, aBare, aSpecies, m.instanceMatrix, m.instanceColor];
+      // (Many at once: quicker all together.)
+      if (all || this.touched[k].size > 60) for (const a of parts) send(a, m.count);
+      else if (this.touched[k].size) {
+        for (const a of parts) {
+          for (const at of this.touched[k]) if (at < m.count) a.addUpdateRange(at * a.itemSize, a.itemSize);
+          a.needsUpdate = true;
+        }
+      }
+    });
+  }
+
+  #putFar(i, at, lod) {
+    const k = this.shape[i];
+    const mesh = this.solid[k];
+    this.farSlot[i] = at;
+    this.farLod[i] = lod;
+    this.#write(mesh, at, i, lod);
+    this.touched[k].add(at);
+    // Where the editor moves it: the one it is becoming.
+    if (!this.isLeafy[i]) this.o.onDraw(this.items[i], mesh, at);
+  }
+
+  /** A picture no longer drawn: the last one takes its place. */
+  #dropFar(i, slot) {
+    const list = this.farList[this.shape[i]];
+    const last = list.pop();
+    this.farSlot[i] = -1;
+    if (last === i) return;
+    list[slot] = last;
+    this.#putFar(last, slot, this.farLod[last]);
   }
 
   /** The ones drawn in detail, with their wood: those in view. */

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { BoxGeometry, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry } from 'three';
-import { CrownLod, ViewCone } from '../src/world/lod.js';
+import { BoxGeometry, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Vector3 } from 'three';
+import { CrownLod, ViewCone, focusRange } from '../src/world/lod.js';
 import { inTiles } from '../src/world/world.js';
 
 function plants(items) {
@@ -103,4 +103,100 @@ it('cuts the ground into tiles that cover it exactly once', () => {
   const whole = Array.from({ length: geo.index.count / 3 }, (_, i) => key(geo.index.array, i * 3));
   expect(tris.sort()).toEqual(whole.sort());
   expect(tiles.children[0].geometry.boundingSphere.radius).toBeLessThan(30);
+});
+
+/** A wood of `n` trees, each with its own spot, and what the pictures' buffers say is drawn. */
+function wood(n) {
+  const items = Array.from({ length: n }, (_, i) => [((i * 37) % 101) * 6 - 300, ((i * 61) % 97) * 6 - 290, i]);
+  const material = new MeshBasicMaterial();
+  const where = new Map();
+  const lod = new CrownLod(items, {
+    matrix: ([x, z], m) => m.makeScale(4, 4, 4).setPosition(x, 5, z),
+    color: (_, out) => out, shape: ([, , i]) => i % 2,
+    leafy: [new BoxGeometry(), new BoxGeometry()], solid: [new PlaneGeometry(), new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw: (item, mesh, slot) => where.set(item, [mesh, slot]),
+  });
+  const at = (mesh, k) => `${mesh.instanceMatrix.array[k * 16 + 12]},${mesh.instanceMatrix.array[k * 16 + 14]}`;
+  const pictures = () => lod.solid.flatMap((m, s) => Array.from({ length: m.count }, (_, k) => `${s}:${at(m, k)}`)).sort();
+  return { lod, items, where, at, pictures };
+}
+
+it('keeps the pictures right as trees come and go, sending only those that changed', () => {
+  const { lod, items, where, at, pictures } = wood(1500);
+  lod.update(0, 0, true, 2, 1);
+  let sent = 0;
+  let passes = 0;
+  for (let x = 0; x <= 200; x += 4) {
+    for (const m of lod.solid) m.instanceMatrix.clearUpdateRanges();
+    if (!lod.update(x, x / 3, false, 2, 1)) continue;
+    passes++;
+    for (const m of lod.solid) for (const r of m.instanceMatrix.updateRanges) {
+      expect(r.start + r.count).toBeLessThanOrEqual(m.count * 16);
+      sent += r.count / 16;
+    }
+    // Every tree further off has one picture, in its own place; and any that has just turned leafy still does.
+    const got = pictures();
+    expect(new Set(got).size).toBe(got.length);
+    items.forEach((it, i) => {
+      if (lod.isLeafy[i]) return;
+      expect(got).toContain(`${i % 2}:${it[0]},${it[1]}`);
+      const [mesh, slot] = where.get(it);
+      expect(at(mesh, slot)).toBe(`${it[0]},${it[1]}`);
+    });
+  }
+  expect(passes).toBeGreaterThan(10);
+  expect(sent / passes).toBeLessThan(250); // (of 1500)
+});
+
+it('never sends a buffer with nothing in it (WebGL takes a length of 0 as all of it)', () => {
+  const lod = plants([[35, 1, 1]]);
+  lod.update(0, 0, true, 1, 1);
+  lod.update(2000, 0, true, 1, 1);
+  expect(lod.leafy[0].count).toBe(0);
+  for (const m of [...lod.leafy, ...lod.solid]) for (const r of m.instanceMatrix.updateRanges) expect(r.count).toBeGreaterThan(0);
+});
+
+it('draws trees in detail furthest out round the plane you are watching', () => {
+  expect(focusRange(1)).toBeGreaterThan(1);
+  expect(focusRange(Math.cos((22 * Math.PI) / 180))).toBeCloseTo(1);
+  expect(focusRange(-1)).toBeLessThan(1);
+  const at = (deg, d) => [-Math.sin((deg * Math.PI) / 180) * d, -Math.cos((deg * Math.PI) / 180) * d];
+  const material = new MeshBasicMaterial();
+  const lod = new CrownLod([at(0, 150), at(20, 150), at(40, 110)], {
+    matrix: ([x, z], m) => m.makeScale(6, 6, 6).setPosition(x, 5, z),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+  });
+  const cone = new ViewCone();
+  lod.update(0, 0, true, 2, 1, cone.set(looking(0)));
+  expect(lod.isLeafy).toEqual([true, false, false]);
+  // The camera stays put; the plane is off to the left of the picture.
+  const [x, z] = at(20, 80);
+  lod.update(0, 0, false, 2, 1, cone.set(looking(0), new Vector3(x, 10, z)));
+  expect(lod.isLeafy).toEqual([false, true, true]);
+  // Looking round a little doesn't set them off again.
+  const [x2, z2] = at(22, 80);
+  expect(lod.update(0, 0, false, 2, 1, cone.set(looking(0), new Vector3(x2, 10, z2)))).toBe(false);
+});
+
+it('makes every kind of wood ahead, nearest first, so none is made in flight', () => {
+  const made = [];
+  const geo = (name) => () => { made.push(name); return new BoxGeometry(); };
+  const material = new MeshBasicMaterial();
+  const lod = new CrownLod([[500, 0, 0], [900, 0, 1], [300, 0, 2]], {
+    matrix: ([x, z], m) => m.makeScale(4, 4, 4).setPosition(x, 5, z),
+    color: (_, out) => out, shape: ([, , k]) => k,
+    leafy: [0, 1, 2].map(() => new BoxGeometry()), solid: [0, 1, 2].map(() => new PlaneGeometry()),
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+    wood: { closeRadius: 20, plain: (k) => geo(k)(), close: (k) => geo(k)(), plainMat: material, closeMat: material },
+  });
+  lod.update(0, 0, true, 2, 1);
+  expect(made).toEqual([]);
+  let n = 0;
+  while (lod.prepare()) n++;
+  expect(n).toBe(6);
+  expect(made).toEqual([2, 2, 0, 0, 1, 1]);
+  lod.update(900, 0, false, 2, 1);
+  expect(made).toHaveLength(6);
 });

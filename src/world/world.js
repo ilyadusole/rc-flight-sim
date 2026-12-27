@@ -1187,7 +1187,7 @@ export class World {
   /** Update the vegetation from the same wind and gust state as the aircraft. */
   updateTrees(t, wind, dt) {
     updateGrassWind(wind, dt);
-    if (this.ski && dt > 0) this.ski.move(this.liftTime += dt, this.lodAt);
+    if (this.ski) this.liftTime += dt; // (moved in updateLod, once the view is known)
     leafUniforms.uLeafTime.value = t;
     leafUniforms.uWindSpeed.value = wind.speed + wind.gust.length() * 0.5;
     const from = (wind.directionDeg * Math.PI) / 180;
@@ -1278,6 +1278,7 @@ export class World {
       o.traverse((m) => m.geometry?.dispose());
     }
     this.#site();
+    this.alpine?.known.clear(); // (boulders keep clear of buildings)
     this.placeWindsock();
     if (this.seasonDay != null) {
       this.leafy = undefined; // the new crowns' shadows follow the season too
@@ -1576,7 +1577,7 @@ export class World {
         this.twigMeshes.push(m);
         m.visible = this.twigsOn ?? true;
       }
-      if (this.shadows && role === 'twigs') this.shadows.dirty = true;
+      if (this.shadows && role === 'twigs' && !lod.preparing) this.shadows.dirty = true;
     };
     for (const m of lod.woodMeshes) addWood(m);
     if (lod.o.wood) lod.o.wood.added = addWood;
@@ -1642,25 +1643,72 @@ export class World {
     return this.impMat;
   }
 
-  /** Leafy crowns follow the camera (src/world/lod.js): call every frame, after updateShadows. `clip`: leave out those out of view. */
-  updateLod(camPos, camera, clip = true) {
-    if (!this.googleMode) {
-      this.woodland.update(camPos);
-      this.meadow?.update(camPos, camera);
-      this.alpine?.update(camPos);
-    }
+  /**
+   * Leafy crowns follow the camera (src/world/lod.js): call every frame,
+   * after updateShadows and updateTrees. `clip`: leave out those out of view;
+   * `subject`: the plane you're watching (its position), where detail matters most.
+   */
+  updateLod(camPos, camera, clip = true, subject = null) {
     // Focal length relative to a 45° vertical field of view.
     const zoom = camera?.isPerspectiveCamera ? camera.projectionMatrix.elements[5] * Math.tan(Math.PI / 8) : 1;
-    if (!this.googleMode) {
-      this.buildingDetails?.update(camPos, zoom);
-      this.roofSnow?.update(camPos, zoom);
-      this.hutSnow?.update(camPos, zoom);
-    }
+    if (!this.googleMode) this.#nearby(camPos, camera, zoom);
     this.lodAt = { x: camPos.x, z: camPos.z, y: camPos.y, zoom };
     // Only the detailed trees in view: but all of them on a frame that also
     // redraws the shadow map (now and then), for the shadows of those behind you.
-    const view = clip && camera && !this.shadows?.light.shadow.needsUpdate ? (this.viewCone ??= new ViewCone()).set(camera) : null;
-    for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom, view)) this.#syncTwigs(lod);
+    const view = clip && camera ? (this.viewCone ??= new ViewCone()).set(camera, subject) : null;
+    const all = !view || !!this.shadows?.light.shadow.needsUpdate;
+    for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom, view, all)) this.#syncTwigs(lod);
+    this.ski?.move(this.liftTime, this.lodAt, view);
+  }
+
+  /**
+   * Make the branches of trees you haven't been near yet, for up to `ms`
+   * (at least one kind): while loading, or paused. False when all are made.
+   */
+  prepareWood(ms = 0) {
+    const end = performance.now() + ms;
+    let more = true;
+    do more = (this.lods ?? []).some((lod) => lod.prepare());
+    while (more && performance.now() < end);
+    return more;
+  }
+
+  /**
+   * What's only near the camera: plants, building details, thick roof snow.
+   * Each is laid out afresh every few metres, which takes a while, so only
+   * one is done a frame, in turn (all of them after a jump elsewhere).
+   */
+  #nearby(camPos, camera, zoom) {
+    const jobs = [
+      ['undergrowth', () => this.woodland.update(camPos)],
+      ['grass', () => this.meadow?.update(camPos, camera)],
+      ['boulders and bushes', () => this.alpine?.update(camPos)],
+      ['building details', () => this.buildingDetails?.update(camPos, zoom)],
+      ['roof snow', () => this.roofSnow?.update(camPos, zoom)],
+      ['hut snow', () => this.hutSnow?.update(camPos, zoom)],
+    ];
+    const MEADOW = 1;
+    this.laidOut = null; // (for the Debug tab: what was done this frame)
+    const jump = !this.nearbyAt || this.nearbyAt.distanceToSquared(camPos) > 15 * 15;
+    (this.nearbyAt ??= new Vector3()).copy(camPos);
+    let planted = false;
+    if (jump) {
+      for (const [, job] of jobs) job();
+      planted = true;
+      this.laidOut = 'everything near the camera';
+    } else {
+      const from = this.nearbyTurn ?? 0;
+      for (let k = 0; k < jobs.length; k++) {
+        const i = (from + k) % jobs.length;
+        planted ||= i === MEADOW;
+        if (!jobs[i][1]()) continue;
+        this.laidOut = jobs[i][0];
+        this.nearbyTurn = (i + 1) % jobs.length;
+        break;
+      }
+    }
+    // (Its blades are picked out for the view every frame, whoever's turn it is.)
+    if (!planted) this.meadow?.update(camPos, camera, false);
   }
 
   #props() {

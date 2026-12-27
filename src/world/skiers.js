@@ -69,8 +69,8 @@ export function skiersOn(runs) {
   const mesh = new InstancedMesh(skier(), new MeshLambertMaterial({ vertexColors: true }), Math.max(1, list.length));
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.frustumCulled = false;
-  const c = new Color();
-  list.forEach((_, i) => mesh.setColorAt(i, c.setHSL(rnd(), 0.65, 0.35 + rnd() * 0.3)));
+  for (const q of list) q.colour = new Color().setHSL(rnd(), 0.65, 0.35 + rnd() * 0.3);
+  mesh.setColorAt(0, new Color());
   const o = new Object3D();
   o.rotation.order = 'YXZ';
   // Where one is `d` m down its run.
@@ -86,14 +86,17 @@ export function skiersOn(runs) {
     const across = (q.off + q.swing * Math.sin((d / q.wave) * 2 * Math.PI)) * Math.max(0, w0 + (w1 - w0) * f - 3);
     return [x0 + (x1 - x0) * f + nx * across, z0 + (z1 - z0) * f + nz * across];
   };
-  mesh.move = (time) => {
-    list.forEach((q, i) => {
+  /** `view`: what the camera sees (ViewCone): the others are left out. */
+  mesh.move = (time, view = null) => {
+    let n = 0;
+    for (const q of list) {
       const d = (q.phase + time * q.speed) % q.length;
       const [x, z] = place(q, d);
+      const y = heightAt(x, z);
+      if (view && !view.sees(x, y + 1, z, 2)) continue;
       const [x1, z1] = place(q, Math.min(q.length, d + 1.2));
       const [x2, z2] = place(q, Math.min(q.length, d + 2.4));
       const yaw = Math.atan2(x1 - x, z1 - z);
-      const y = heightAt(x, z);
       o.position.set(x, y, z);
       // Leaning into the turn, and tipped with the slope.
       let turn = Math.atan2(x2 - x1, z2 - z1) - yaw;
@@ -102,10 +105,17 @@ export function skiersOn(runs) {
       // (Come and gone at the run's ends, not popping up.)
       o.scale.setScalar(Math.min(1, d / 6, (q.length - d) / 6) || 1e-3);
       o.updateMatrix();
-      mesh.setMatrixAt(i, o.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
+      mesh.setColorAt(n, q.colour);
+      mesh.setMatrixAt(n++, o.matrix);
+    }
+    mesh.count = n;
+    mesh.visible = n > 0;
+    if (!n) return;
+    for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, n * a.itemSize);
+      a.needsUpdate = true;
+    }
   };
-  mesh.count = list.length;
   return mesh;
 }

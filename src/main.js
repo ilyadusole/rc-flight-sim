@@ -1259,9 +1259,13 @@ function frame(now) {
   } else if (windArrows) windArrows.mesh.visible = false;
   perf.mark('Scenery');
   world.updateShadows();
+  if (world.shadows?.light.shadow.needsUpdate) perf.note('scenery shadows redrawn');
   world.updateTrees(now / 1000, wind, paused ? 0 : dt);
   perf.mark('Choosing levels of detail');
-  world.updateLod(rig.camera.position, rig.camera, !editor.active); // leafy crowns near the camera (src/world/lod.js)
+  // Leafy crowns near the camera, and round the plane you're watching (src/world/lod.js).
+  world.updateLod(rig.camera.position, rig.camera, !editor.active, (watched?.pilot.ac ?? aircraft).position);
+  if (paused && !editor.active) world.prepareWood();
+  if (world.laidOut) perf.note(`${world.laidOut} laid out afresh`);
   perf.mark('Your plane\'s shadow', true);
   updateLandingShadows(aircraft, ground);
   updateGrassWash(aircraft);
@@ -1352,6 +1356,7 @@ setStage('Preparing the graphics…', 0);
 await nextFrame();
 rig.update(aircraft, 0);
 rig.camera.updateMatrixWorld();
+world.prepareWood(1500); // (any left are made before you press Fly, or while paused)
 try {
   await renderer.compileAsync(world.scene, rig.camera);
 } catch (e) {

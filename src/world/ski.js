@@ -6,7 +6,7 @@ import { worldToClub, clubToWorld, clubAngle } from '../sim/location.js';
 import { heightAt } from '../sim/terrain.js';
 import { drawLifts } from './lifts.js';
 import { skiersOn } from './skiers.js';
-import { Solids } from './solids.js';
+import { SolidCells, Solids } from './solids.js';
 
 const LEVELS = { easy: '#1f5fb4', intermediate: '#cf2027', advanced: '#1b1c1e' };
 
@@ -61,7 +61,7 @@ function markers(pistes) {
 
 /** Snow lances along the edge of a run: a tall leaning pole with its nozzles, on a hydrant. */
 function lances(pistes) {
-  const s = new Solids();
+  const cells = new SolidCells(300);
   for (const { path, name, ref } of pistes) {
     if (ref !== '1' && !/Reiteralm-Abfahrt|Hasecki?piste|Märchen/.test(name)) continue;
     for (let i = 5; i < path.length - 3; i += 8) {
@@ -75,15 +75,16 @@ function lances(pistes) {
       const z = z0 + nz * (w + 2);
       if (inTheWay(x, z, 30)) continue;
       const y = heightAt(x, z);
+      const s = cells.at(x, z);
       s.bar([x, y - 0.3, z], [x, y + 1.3, z], 0.12, '#e6b422', 8);
       s.bar([x, y + 1, z], [x - nx * 2.2, y + 8.6, z - nz * 2.2], 0.05, '#aeb6ba', 6);
       s.bar([x - nx * 2.2, y + 8.6, z - nz * 2.2], [x - nx * 2.7, y + 8.8, z - nz * 2.7], 0.09, '#3a4145', 8);
       s.box(x + nx * 0.9, y + 0.5, z + nz * 0.9, 0.8, 1.1, 0.8, '#1f5fb4');
     }
   }
-  const m = new Mesh(s.geometry(), new MeshLambertMaterial({ vertexColors: true }));
-  m.castShadow = true;
-  return m;
+  const all = cells.meshes(new MeshLambertMaterial({ vertexColors: true }));
+  for (const m of all) m.castShadow = true;
+  return all;
 }
 
 function board(x, z, yaw) {
@@ -163,15 +164,15 @@ export function skiArea(ski, lines) {
   const winter = new Group();
   // Only the runs you can see from here, and none through the strip.
   const near = ski.pistes.filter(({ path }) => path.some(([x, z]) => Math.hypot(x, z) < 1100));
-  winter.add(markers(near), lances(near), netting());
+  winter.add(markers(near), ...lances(near), netting());
   const skiers = skiersOn(near.filter(({ path }) => !path.some(([x, z]) => inTheWay(x, z, 34))));
   winter.add(skiers);
   const [bx, bz] = clubToWorld(12, 15);
   root.add(lifts, winter, board(bx, bz, -clubAngle() - Math.PI / 2 - 0.45));
-  /** Run it all: `time` in seconds, `eye` the camera's position. */
-  root.move = (time, eye) => {
-    lifts.move(time, eye);
-    if (winter.visible) skiers.move(time);
+  /** Run it all: `time` in seconds, `eye` the camera's position, `view` what it sees (ViewCone; null: everything). */
+  root.move = (time, eye, view) => {
+    lifts.move(time, eye, view);
+    if (winter.visible) skiers.move(time, view);
   };
   /** Lying snow (0-1): the ski season's things are only there with some. */
   root.setSnow = (cover) => {

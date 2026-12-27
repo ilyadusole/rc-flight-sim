@@ -31,6 +31,7 @@ const glsl = (css) => `vec3(${[1, 3, 5].map((i) => (parseInt(css.slice(i, i + 2)
 const WINDOW = 500; // ms between updates of the box
 const ROWS = 11; // rows of parts shown in the box (the report has them all)
 const KEEP = 20; // updates (while flying) averaged for the report
+const LONG = 20; // ms: a frame this long is worth explaining
 const DRAWING = 'Drawing the view';
 
 const KINDS = { tree: 'Solid trees', bush: 'Solid trees', building: 'Buildings', buildingTrim: 'Building detail', fence: 'Fences, cars, tents', tent: 'Fences, cars, tents', car: 'Fences, cars, tents', terrain: 'Ground' };
@@ -71,6 +72,7 @@ export function partOf(object, parts) {
 export function heldBackBy({ frame, cpu, gpu }) {
   if (gpu != null && gpu > cpu && gpu > frame * 0.75) return 'the graphics card';
   if (cpu > frame * 0.75) return 'the processor';
+  if (gpu == null && frame < 1000 / 55) return 'nothing, if the screen shows 60 frames a second';
   if (gpu == null) return 'the graphics card, or the screen\'s own rate';
   return frame > 1000 / 55 ? 'neither alone (the browser, or both together)' : 'nothing: as fast as the screen';
 }
@@ -123,6 +125,7 @@ export class Perf {
     this.total = 0;
     this.busy = 0;
     this.worst = 0;
+    this.long = []; // the longest frames, with what was done in them
     this.draws = 0;
     this.triangles = 0;
   }
@@ -207,8 +210,16 @@ export class Perf {
       this.total += took;
       this.worst = Math.max(this.worst, took);
       this.graph[this.frames % this.graph.length] = took;
+      if (took > LONG && this.frameJobs) {
+        this.long.push({ took, busy: this.frameBusy, jobs: this.frameJobs, notes: this.notes });
+        this.long.sort((a, b) => b.took - a.took).splice(3);
+      }
     }
     this.frames++;
+    this.frameJobs = {};
+    this.notes = [];
+    this.had = this.#loaded();
+    this.hadWood = this.#wood();
     this.start = this.at = t;
     this.section = name;
     if (this.timer) this.#collect();
@@ -219,6 +230,7 @@ export class Perf {
     if (this.mode === 'off' || !this.section) return;
     const t = performance.now();
     this.cpu[this.section] = (this.cpu[this.section] ?? 0) + t - this.at;
+    this.frameJobs[this.section] = (this.frameJobs[this.section] ?? 0) + t - this.at;
     this.at = t;
     this.#endQuery();
     if (this.section === DRAWING) {
@@ -227,6 +239,21 @@ export class Perf {
     }
     this.section = name;
     if (draws) this.#query(name);
+  }
+
+  /** Something out of the ordinary done this frame (to explain it, if it's a long one). */
+  note(text) {
+    if (this.mode !== 'off') this.notes?.push(text);
+  }
+
+  #wood() {
+    return (this.world.lods ?? []).reduce((n, l) => n + (l.woodMeshes?.length ?? 0), 0);
+  }
+
+  /** What the graphics card has been given so far. */
+  #loaded() {
+    const { programs, memory } = this.renderer.info;
+    return { shaders: programs?.length ?? 0, textures: memory?.textures ?? 0, shapes: memory?.geometries ?? 0 };
   }
 
   /** The frame's done. `flying`: not paused, so it counts for the report. */
@@ -239,8 +266,13 @@ export class Perf {
     if (this.mode === 'off') return;
     this.mark(null);
     const t = performance.now();
-    this.busy += t - this.start;
+    this.frameBusy = t - this.start;
+    this.busy += this.frameBusy;
     this.done++;
+    const wood = this.#wood();
+    if (wood > this.hadWood) this.note(`${wood - this.hadWood} new kinds of tree made`);
+    const has = this.#loaded();
+    for (const k in has) if (has[k] > this.had[k]) this.note(`${has[k] - this.had[k]} new ${k}`);
     if (t - (this.shownAt ?? 0) < WINDOW || !this.n) return;
     this.shownAt = t;
     const each = (o, n) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v / Math.max(1, n)]));
@@ -248,6 +280,7 @@ export class Perf {
     this.last = {
       frame: this.total / this.n,
       worst: this.worst,
+      long: this.long,
       busy: this.busy / this.done,
       cpu: each(this.cpu, this.done),
       gpu,
@@ -378,6 +411,14 @@ export class Perf {
     }
     out.push('', 'Processor (ms)');
     for (const [k, t] of Object.entries(s.cpu).sort((a, b) => b[1] - a[1])) out.push(`  ${k}: ${t.toFixed(2)}`);
+    const long = list.flatMap((x) => x.long).sort((a, b) => b.took - a.took).slice(0, 6);
+    if (long.length) {
+      out.push('', 'Longest frames (ms)');
+      for (const { took, busy, jobs, notes } of long) {
+        const top = Object.entries(jobs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, t]) => `${k} ${ms(t)}`).join(', ');
+        out.push(`  ${ms(took)}: ${ms(busy)} in the game (${top}), ${ms(Math.max(0, took - busy))} waiting or in the browser${notes.length ? ` · ${notes.join(', ')}` : ''}`);
+      }
+    }
     return out.join('\n');
   }
 

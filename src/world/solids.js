@@ -1,5 +1,5 @@
 // Building shapes out of simple solids, all in one vertex-coloured mesh.
-import { BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Matrix4, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Matrix4, Mesh, Quaternion, SphereGeometry, Vector3 } from 'three';
 
 const Y = new Vector3(0, 1, 0);
 const _c = new Color();
@@ -8,6 +8,32 @@ const _q = new Quaternion();
 const _e = new Euler();
 const _s = new Vector3();
 const _p = new Vector3();
+
+/**
+ * Solids sorted by area: `at(x, z)` gives the one for what stands there, and
+ * meshes() a mesh for each. As one mesh, a thing that runs right across the
+ * site is always partly in view, and so always drawn whole.
+ */
+export class SolidCells {
+  constructor(size) {
+    this.size = size;
+    this.cells = new Map();
+  }
+
+  at(x, z) {
+    const key = `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
+    if (!this.cells.has(key)) this.cells.set(key, new Solids());
+    return this.cells.get(key);
+  }
+
+  meshes(material) {
+    return [...this.cells.values()].filter((s) => s.pos.length).map((s) => {
+      const m = new Mesh(s.geometry(), material);
+      m.geometry.computeBoundingSphere();
+      return m;
+    });
+  }
+}
 
 export class Solids {
   constructor() {
