@@ -3,7 +3,7 @@ import { FPS_LIMITS, limitStep } from '../view/pacer.js';
 import { canFullscreen, isFullscreen, toggleFullscreen } from './fullscreen.js';
 import { cloudSettingKey } from './settings.js';
 import { CLOUD_TYPES } from '../world/clouds.js';
-import { CHANNELS, rawInput } from '../input/input.js';
+import { CHANNELS, mapChannel, rawInput } from '../input/input.js';
 import { SWITCHES, movedInput, readAll } from '../input/switches.js';
 import { CAMERA_LABELS } from '../view/cameras.js';
 import { AIRCRAFT, getAircraft } from '../aircraft/index.js';
@@ -55,6 +55,8 @@ export class Panel {
     this.visible = v;
     this.root.classList.toggle('open', v);
     if (v) this.render();
+    // (Else the slider you last touched keeps the keyboard.)
+    else if (this.root.contains(document.activeElement)) document.activeElement.blur();
   }
 
   #set(key, value) {
@@ -182,7 +184,8 @@ export class Panel {
           el('p', { class: 'hint' }, this.opts.savedSpotText?.() ?? ''),
           ...this.#aiRows(sub),
           sub('Volume'),
-          this.#range('', 'volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`))),
+          this.#range('', 'volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+          this.#check('Mute (M)', 'muted'))),
     ];
   }
 
@@ -709,8 +712,7 @@ export class Panel {
       const axisSel = el('select', {
         onchange: (e) => {
           const v = e.target.value;
-          a.kind = v[0] === 'b' ? 'button' : 'axis';
-          a.index = Number(v.slice(1));
+          mapChannel(a, v[0] === 'b' ? 'button' : 'axis', Number(v.slice(1)));
           inp.save();
         },
       },
@@ -858,8 +860,7 @@ export class Panel {
         }
       });
       if (best) {
-        this.input.config.axes[ch].kind = best[0];
-        this.input.config.axes[ch].index = best[1];
+        mapChannel(this.input.config.axes[ch], best[0], best[1]);
         this.input.save();
         this.render();
         return;

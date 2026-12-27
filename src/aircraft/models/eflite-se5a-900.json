@@ -11,7 +11,7 @@
     "gear": "Small hard wheels close in front of the CG (axle ~65 mm ahead, about under the top wing's leading edge): they drag and catch on grass, so without up elevator the tail lifts and it noses over, like the real model.",
     "trim": "Aileron trim against motor torque at cruise.",
     "upperWingDihedralEffectDeg": "The top wing well above the CG acts a little like a high wing.",
-    "visualDihedralDeg": "As it looks on the model (the flight model uses the same)."
+    "dihedralDeg": "Both wings, as on the model."
   },
   "span": 0.899,
   "cgFromUpperLe": 0.072,
@@ -62,7 +62,8 @@
     "roll": 0.002
   },
   "upperWingDihedralEffectDeg": 1,
-  "visualDihedralDeg": 2.5,
+  "dihedralDeg": 2.5,
+  "canopy": false,
   "defaultAssist": "as3x",
   "model": "eflite-se5a-900.glb",
   "tuning": {}

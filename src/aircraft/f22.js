@@ -287,6 +287,10 @@ export function buildF22(style) {
       position: [propX, propY, 0],
       discArea: Math.PI * radius ** 2,
     },
+    // For the CG in the Tuning tab: from the front of the wing on the plan
+    // (either side of the notch the fuselage drops into) to the elevon hinge.
+    rootLE: P([0, 85])[0],
+    rootChord: P([0, 85])[0] - O.hingeX,
     battery: { cells: 3, capacity: 800, maxCurrent: style.prop.current, internalResistance: 0.03 * 3 },
     trim: { pitch: style.pitchTrim || 0 },
     // No gyro on the real one; the assist modes are there to learn with.

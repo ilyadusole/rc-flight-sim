@@ -17,6 +17,20 @@ function throwOf(def, input) {
   return null;
 }
 const degOrNull = (r) => (r == null ? null : r / deg);
+/** A roll stick that only works the rudder (EasyStar): no ailerons, and it goes as far as the rudder does. */
+const rollOnRudder = (s) => !!s.controls?.some((c) => c.input === 'yaw') && s.controls.some((c) => c.input === 'roll');
+const hasAilerons = (def) => def.surfaces.some((s) => s.controls?.some((c) => c.input === 'roll') && !rollOnRudder(s));
+function setRudder(def, value) {
+  const base = throwOf(def, 'yaw');
+  if (!base) return;
+  const k = (value * deg) / base;
+  for (const s of def.surfaces) {
+    if (!rollOnRudder(s)) continue;
+    for (const c of s.controls) if (c.input === 'roll') c.max *= k;
+    if (s.maxDeflection) s.maxDeflection *= k;
+  }
+  scaleThrow(def, 'yaw', value);
+}
 function scaleThrow(def, input, value) {
   const base = throwOf(def, input);
   if (!base) return;
@@ -261,7 +275,8 @@ export const TUNABLES = [
     set: (d, v) => { if (Number.isFinite(v)) d.servoTime = Math.min(250, Math.max(40, v)); },
     note: () => 'Unloaded time. Smaller values give faster response.' },
   { group: 'Controls', key: 'aileron', label: 'Aileron throw', unit: '°', min: 0, max: 40, step: 0.5,
-    get: (d) => degOrNull(throwOf(d, 'roll')), set: (d, v) => scaleThrow(d, 'roll', v) },
+    get: (d) => (hasAilerons(d) ? degOrNull(throwOf(d, 'roll')) : null),
+    set: (d, v) => hasAilerons(d) && scaleThrow(d, 'roll', v) },
   { group: 'Controls', key: 'elevator', label: 'Elevator throw', unit: '°', min: 0, max: 40, step: 0.5,
     get: (d) => degOrNull(throwOf(d, 'pitch')), set: (d, v) => scaleThrow(d, 'pitch', v) },
   { group: 'Controls', key: 'pitchExpo', label: 'Extra elevator expo', unit: '%', min: 0, max: 85, step: 1,
@@ -271,7 +286,7 @@ export const TUNABLES = [
     get: (d) => (d.powerPitchMix ?? 0) * 100, set: (d, v) => (d.powerPitchMix = v / 100),
     note: (d) => `Above ${Math.round((d.cruiseThrottle ?? 0.5) * 100)}% throttle, gradually add elevator up to this amount at full power. Negative values reduce pull-up. Inactive in SAFE.` },
   { group: 'Controls', key: 'rudder', label: 'Rudder throw', unit: '°', min: 0, max: 45, step: 0.5,
-    get: (d) => degOrNull(throwOf(d, 'yaw')), set: (d, v) => scaleThrow(d, 'yaw', v) },
+    get: (d) => degOrNull(throwOf(d, 'yaw')), set: (d, v) => setRudder(d, v) },
   { group: 'Controls', key: 'flap', label: 'Full flap', unit: '°', min: 0, max: 60, step: 1,
     get: (d) => degOrNull(throwOf(d, 'flap')), set: (d, v) => scaleThrow(d, 'flap', v) },
   { group: 'Stability', key: 'dihedral', label: 'Effective dihedral', unit: '°', min: -5, max: 15, step: 0.5,
@@ -303,9 +318,15 @@ function loadAll() {
   }
 }
 
+const F22_CG_MOVED = 116.5; // mm
+
 /** Your tuning for a model: { key: value } (only what differs from its default). */
 export function loadTuning(id) {
-  return loadAll()[id] ?? {};
+  const values = loadAll()[id] ?? {};
+  // The Mini F-22's CG used to be measured from the wrong place (it said 13 mm
+  // for 130, and went from -27 to 53): the same balance, from the leading edge.
+  if (id === 'ft-mini-f22' && values.cgFromLE < 60) values.cgFromLE += F22_CG_MOVED;
+  return values;
 }
 
 export function saveTuning(id, values) {

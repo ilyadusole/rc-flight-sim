@@ -87,7 +87,8 @@ export class AircraftPreview {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
-    if (this.canvas.width !== Math.round(w * this.renderer.getPixelRatio())) {
+    const k = this.renderer.getPixelRatio();
+    if (this.canvas.width !== Math.floor(w * k) || this.canvas.height !== Math.floor(h * k)) {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();

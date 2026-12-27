@@ -22,7 +22,7 @@ const MAX_SPEED = 120; // m/s
 const MAX_SPIN = 60; // rad/s
 const FLOWN_ON = 1.5; // s in the clear after a knock: it's flying on
 const AXES = ['roll', 'pitch', 'yaw'];
-const PARTS = { wheelL: 'Left wheel', wheelR: 'Right wheel', tailwheel: 'Tail wheel', wingL: 'Left wing', wingR: 'Right wing', tail: 'Tail', fin: 'Fin', nose: 'Nose', prop: 'Prop' };
+const PARTS = { wheelL: 'Left wheel', wheelR: 'Right wheel', tailwheel: 'Tail wheel', wingL: 'Left wing', wingR: 'Right wing', tail: 'Tail', fin: 'Fin', nose: 'Nose', prop: 'Prop', canopy: 'Canopy' };
 // Extra profile drag per rad² of aileron deflection, [trailing edge down, up].
 const AILERON_DRAG = [0.08, 0.015];
 
@@ -110,6 +110,8 @@ export class Aircraft {
     this.wingSpan = def.wingSpan || (wingZ.length ? 2.3 * Math.max(...wingZ) : 1);
     this.groundEffect = 0; // telemetry: 0 = none .. 1 = full
     this.contacts = def.contacts.map((c) => ({ ...c, pos: vec(c.pos), load: 0, rimSpeed: 0, onGround: false, part: partOf(c.name) }));
+    // (Nothing to come off there on a model with no separate canopy.)
+    if (def.canopy === false) for (const c of this.contacts) if (c.part === 'canopy') c.part = null;
     // A knock on the nose breaks a prop that's on it, not one behind the wing
     // or a fan inside the body.
     for (const c of this.contacts) {
@@ -780,7 +782,7 @@ export class Aircraft {
       this.velocity.set(0, 0, 0);
       this.omega.set(0, 0, 0);
       q.copy(this.held.q);
-      if (this.throttleActual >= def.handLaunch.throttle) {
+      if (this.throttleActual >= def.handLaunch.throttle - 0.005) { // (it only creeps up to the stick)
         this.held = null;
         this.velocity.set(def.handLaunch.speed, 0, 0).applyQuaternion(q);
       }

@@ -60,6 +60,7 @@ export const DEFAULT_SETTINGS = {
   aiAircraft: 'mix',     // 'mix' | 'same' (as yours) | an aircraft id
   // Misc
   volume: 0.6,
+  muted: false,
   showHud: true,
   showStall: false,
   smoke: false,

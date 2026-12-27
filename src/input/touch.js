@@ -71,6 +71,12 @@ class Stick {
     this.#render();
   }
 
+  setY(y) {
+    if (this.pointer !== null) return;
+    this.y = clamp(y);
+    this.#render();
+  }
+
   #render() {
     // Knob travel is the base radius.
     const k = this.base.clientWidth / 2 || 60;
@@ -84,7 +90,7 @@ export class TouchControls {
    */
   constructor(opts) {
     this.opts = opts;
-    this.mode = 2;
+    this.mode = 0; // (none yet: setMode below)
     this.visible = false;
     this.root = document.createElement('div');
     this.root.id = 'touch';
@@ -140,10 +146,20 @@ export class TouchControls {
   }
 
   setMode(mode) {
-    this.mode = mode === 1 ? 1 : 2;
+    mode = mode === 1 ? 1 : 2;
+    // (Asked for on every change of setting: leave the sticks where they are.)
+    if (this.mode === mode) return;
+    const throttle = this.mode ? this.read().throttle : 0;
+    this.mode = mode;
     this.left.setHoldY(this.mode === 2);
     this.right.setHoldY(this.mode === 1);
     this.root.dataset.mode = String(this.mode);
+    this.setThrottle(throttle);
+  }
+
+  /** Put the throttle stick somewhere (0..1), unless a thumb is on it. */
+  setThrottle(v) {
+    (this.mode === 2 ? this.left : this.right).setY(1 - 2 * v);
   }
 
   /** Show the buttons and restart the hide timer. */

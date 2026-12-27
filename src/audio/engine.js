@@ -7,6 +7,7 @@ export class EngineSound {
     this.ctx = null;
     this.volume = 0.6;
     this.muted = false;
+    this.paused = false; // nothing's running: silence
   }
 
   /** Must be called from a user gesture (browser autoplay rules). */
@@ -214,7 +215,7 @@ export class EngineSound {
     this.rustleGain.gain.setTargetAtTime((fpv ? 0.6 : 0.4) * fol * (0.6 + 0.4 * Math.random()), t, 0.03);
     // Distance attenuation (LOS) — inverse distance, gentle.
     const att = fpv ? 0.6 : Math.min(1, 6 / Math.max(6, listenerDistance)) ** 0.8;
-    const vol = this.muted ? 0 : this.volume * att;
+    const vol = this.muted || this.paused ? 0 : this.volume * att;
     this.master.gain.setTargetAtTime(vol, t, 0.05);
   }
 }
