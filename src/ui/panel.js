@@ -17,6 +17,7 @@ import { AircraftPreview } from './preview.js';
 import { tunablesFor, loadTuning, saveTuning, tunedDef, powerSummary, balance } from '../sim/tuning.js';
 import { AI_AIRCRAFT } from '../ml/aiFlyers.js';
 import { VIDEO_SYSTEMS, VIDEO_POWERS } from '../sim/videoLink.js';
+import { LOD_COLOURS } from '../view/perf.js';
 
 const CH_LABEL = { roll: 'Aileron (roll)', pitch: 'Elevator (pitch)', yaw: 'Rudder (yaw)', throttle: 'Throttle' };
 
@@ -93,7 +94,7 @@ export class Panel {
   }
 
   render() {
-    const tabs = { fly: 'Flying', game: 'Challenges', tune: 'Tuning', mp: 'Multiplayer', view: 'View', env: 'Weather', controls: 'Transmitter', help: 'Help' };
+    const tabs = { fly: 'Flying', game: 'Challenges', tune: 'Tuning', mp: 'Multiplayer', view: 'View', env: 'Weather', controls: 'Transmitter', debug: 'Debug', help: 'Help' };
     this.root.replaceChildren(
       el('div', { class: 'panel' },
         el('div', { class: 'panel-head' },
@@ -602,6 +603,32 @@ export class Panel {
         this.#text('Google Maps API key', 'googleKey', { type: 'password', placeholder: 'AIza…' }),
         el('p', { class: 'hint' }, 'Google photorealistic 3D needs your own Google Maps Platform API key with the Map Tiles API enabled (and billing set up). The key stays in this browser. Google\'s tiles replace the ground and buildings; the trees, hedges and fences stay, and are what you fly into. Press O to switch them on and off in flight.'),
         el('p', { class: 'hint' }, `Google bills per session: each page load that shows the tiles starts one (good for 3 hours); switching off and on again doesn't. Sessions started from this browser this month: ${googleSessions().count}. Tip: leave the tiles off while reloading a lot, and set a daily cap on root tileset requests in the Google Cloud console.`))] : []),
+    ];
+  }
+
+  tab_debug() {
+    const report = this.opts.perfReport?.() ?? '';
+    const box = el('textarea', { class: 'perf-report', readonly: true, rows: 14, onfocus: (e) => e.target.select() });
+    box.value = report;
+    const copy = el('button', {
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(report);
+          copy.textContent = 'Copied';
+        } catch {
+          box.focus(); // (not allowed here: selected, to copy by hand)
+        }
+      },
+    }, 'Copy results');
+    return [
+      this.#select('Drawing times', 'debugStats', { off: 'Off', times: 'Frame rate and totals', parts: 'Everything, by part' }),
+      el('p', { class: 'hint' }, 'Shows how long each frame takes, and whether the processor or the graphics card is holding it back. "By part" also times trees, grass, buildings and so on, which slows things a little itself. Graphics card times need Chrome or Edge, and not every phone gives them; triangles and draws always show.'),
+      this.#check('Colour the levels of detail', 'debugLod'),
+      el('div', { class: 'lod-key' }, Object.entries(LOD_COLOURS).map(([name, { css, what }]) =>
+        el('div', {}, el('span', { class: 'swatch', style: `background:${css}` }), `${name}: ${what}`))),
+      ...(report
+        ? [el('p', { class: 'hint' }, 'Your last ten seconds of flying:'), box, el('div', { class: 'row' }, copy)]
+        : [el('p', { class: 'hint' }, 'Turn the times on and fly for ten seconds, then come back here to copy the results.')]),
     ];
   }
 

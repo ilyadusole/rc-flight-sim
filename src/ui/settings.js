@@ -66,6 +66,9 @@ export const DEFAULT_SETTINGS = {
   showLoads: false,
   showPower: false,
   showControlFlow: false,
+  // Debugging (src/view/perf.js)
+  debugStats: 'off',     // 'off' | 'times' | 'parts'
+  debugLod: false,       // colour the levels of detail
   fullscreen: true,      // phones and tablets: full screen when you press Fly (src/ui/fullscreen.js)
   // Touch screens
   touchControls: 'auto', // 'auto' | 'on' | 'off'

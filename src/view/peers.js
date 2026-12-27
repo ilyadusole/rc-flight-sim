@@ -101,6 +101,7 @@ export class Peers {
     model.setPilotVisible(true);
     const nav = addNavLights(model);
     const shadow = this.addShadow?.(model, entry.def.wingSpan); // its shadow on the ground
+    model.root.userData.perfPart = 'Planes';
     this.scene.add(model.root);
     const tag = labelSprite();
     this.scene.add(tag);

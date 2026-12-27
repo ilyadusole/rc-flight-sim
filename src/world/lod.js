@@ -3,7 +3,7 @@
 // cost far less to draw. Re-sorted as the camera moves (not every frame:
 // only once it has gone a little way), so flying FPV past a far wood brings
 // its trees in leafy.
-import { InstancedMesh, Color, Matrix4, InstancedBufferAttribute, Sphere, Vector3, Box3 } from 'three';
+import { InstancedMesh, Color, Frustum, Matrix4, InstancedBufferAttribute, Sphere, Vector3, Box3 } from 'three';
 import { leafState, leafName } from './species.js';
 import { LEAF_ROWS } from './fluffy.js';
 
@@ -100,6 +100,52 @@ export function addLodFade(material, far) {
   return material;
 }
 
+/** Send only the first `count` instances of an attribute to the GPU, not its whole (site-sized) buffer. */
+function send(attribute, count) {
+  if (!attribute) return;
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count * attribute.itemSize);
+  attribute.needsUpdate = true;
+}
+
+const _pv = new Matrix4();
+/**
+ * What a camera sees, to leave out the detailed trees that are out of view
+ * (three.js can only leave out a whole mesh: every tree of a kind at once).
+ */
+export class ViewCone {
+  constructor() {
+    this.frustum = new Frustum();
+    this.dir = new Vector3();
+  }
+
+  set(camera) {
+    _pv.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
+    this.frustum.setFromProjectionMatrix(_pv);
+    this.dir.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
+    return this;
+  }
+
+  /** Is any of a ball in view? (The four sides: the first planes.) */
+  sees(x, y, z, r) {
+    const { planes } = this.frustum;
+    for (let k = 0; k < 4; k++) {
+      const { normal: n, constant } = planes[k];
+      if (n.x * x + n.y * y + n.z * z + constant < -r) return false;
+    }
+    return true;
+  }
+}
+
+/**
+ * The trees drawn in detail are those in view and a bit beyond (this share
+ * of their distance, and a few metres), so turning needn't re-sort them
+ * every frame: only when one that was left out comes into view, or after
+ * turning further than TURN (its cosine).
+ */
+const BEYOND = 0.25;
+const TURN = Math.cos((10 * Math.PI) / 180);
+
 export class CrownLod {
   /**
    * @param {object[]} items     trees or bushes
@@ -147,6 +193,12 @@ export class CrownLod {
       const e = m.elements;
       return [e[12], e[14], e[13], (m.getMaxScaleOnAxis() / 4) ** 2];
     });
+    // How far each reaches from there (m), down to the foot of its trunk.
+    this.reach = this.m.map((m, i) => 1.4 * m.getMaxScaleOnAxis()
+      + (o.wood?.trunkMatrix ? Math.max(0, m.elements[13] - o.wood.trunkMatrix(items[i], new Matrix4()).elements[13]) : 0));
+    this.near = []; // the ones drawn in detail (or fading), in view or not
+    this.shown = new Uint8Array(items.length).fill(1); // ... and those of them drawn
+    this.facing = null; // which way the camera faced when they were chosen
     // Bounds of the whole set, for culling: worked out once (re-sorting
     // often, recomputing them each time would be the slow part).
     const box = new Box3();
@@ -240,10 +292,24 @@ export class CrownLod {
     if (this.at) this.update(this.at[0], this.at[1], true);
   }
 
+  /** Has the view turned so the trees drawn in detail need choosing again? */
+  #turned(view) {
+    if (!view) return !!this.facing;
+    if (!this.facing || this.facing.dot(view.dir) < TURN) return true;
+    for (const i of this.near) {
+      const p = this.pos[i];
+      if (!this.shown[i] && view.sees(p[0], p[2], p[1], this.reach[i])) return true;
+    }
+    return false;
+  }
+
   /**
    * Re-sort on camera movement, a change of focal length, or fade completion.
+   * `view` (ViewCone): what the camera sees; the detailed trees out of it are
+   * left out. Without it they're all drawn (for the shadow map, the editor).
+   * Returns whether any tree changed its level of detail.
    */
-  update(x, z, force = false, y = this.at?.[2] ?? 0, zoom = this.at?.[3] ?? 1) {
+  update(x, z, force = false, y = this.at?.[2] ?? 0, zoom = this.at?.[3] ?? 1, view = null) {
     const t = now();
     lodFadeUniforms.uLodTime.value = t;
     const moved = !this.at || Math.hypot(x - this.at[0], z - this.at[1], y - this.at[2]) > this.radius * 0.03
@@ -251,7 +317,10 @@ export class CrownLod {
     // (Fades run in the shaders by the clock: one more re-sort when they've
     // finished, to drop the faded-out copies, not one every frame.)
     const fadeDone = this.fadingUntil > 0 && t > this.fadingUntil + 0.05;
-    if (!force && !moved && !fadeDone) return false;
+    if (!force && !moved && !fadeDone) {
+      if (this.near.length && this.#turned(view)) this.#fillNear(t, view);
+      return false;
+    }
     if (moved || force) this.at = [x, z, y, zoom];
     if (fadeDone) this.fadingUntil = 0;
     const [cx, cz, cy, scale] = this.at;
@@ -280,9 +349,65 @@ export class CrownLod {
       this.nextTier[i] = (leafy ? 1 : 0) | (close ? 2 : 0);
       if (leafy !== this.isLeafy[i] || close !== this.isClose[i]) changed = true;
     }
-    if (!changed) return false;
-    const counts = this.meshes.map(() => 0);
-    const nLeafy = this.leafy.length;
+    if (!changed) {
+      if (this.near.length && this.#turned(view)) this.#fillNear(t, view);
+      return false;
+    }
+    this.near.length = 0;
+    for (let i = 0; i < this.items.length; i++) {
+      const leafy = !!(this.nextTier[i] & 1);
+      // (At the start, or after an edit, everything starts where it is.)
+      if (leafy !== this.isLeafy[i] && !force) {
+        this.since[i] = t;
+        this.fadingUntil = t + FADE_TIME;
+      }
+      this.isLeafy[i] = leafy;
+      this.isClose[i] = !!(this.nextTier[i] & 2);
+      if (this.nextTier[i] || t - this.since[i] < FADE_TIME) this.near.push(i);
+    }
+    this.#fillFar(t);
+    this.#fillNear(t, view);
+    return true;
+  }
+
+  #put(meshes, counts, i, lod) {
+    const k = this.shape[i];
+    const mesh = meshes[k];
+    const slot = counts[k]++;
+    mesh.setMatrixAt(slot, this.m[i]);
+    mesh.setColorAt(slot, _c.copy(this.col[i]));
+    mesh.geometry.attributes.aLod.array[slot] = lod;
+    mesh.geometry.attributes.aBare.array[slot] = this.bare[i];
+    mesh.geometry.attributes.aSpecies.array[slot] = this.leafRow[i];
+    return slot;
+  }
+
+  #send(meshes, counts) {
+    meshes.forEach((m, k) => {
+      m.count = counts[k];
+      const { aLod, aBare, aSpecies } = m.geometry.attributes;
+      for (const a of [aLod, aBare, aSpecies, m.instanceMatrix, m.instanceColor]) send(a, m.count);
+      m.boundingSphere = this.sphere;
+    });
+  }
+
+  /** The pictures: every tree further off, whichever way you look (they cost next to nothing). */
+  #fillFar(t) {
+    const counts = this.solid.map(() => 0);
+    for (let i = 0; i < this.items.length; i++) {
+      const leafy = this.isLeafy[i];
+      const s = this.since[i];
+      if (leafy && t - s >= FADE_TIME) continue;
+      const slot = this.#put(this.solid, counts, i, leafy ? -s : s);
+      // Where the editor moves it: the one it is becoming.
+      if (!leafy) this.o.onDraw(this.items[i], this.solid[this.shape[i]], slot);
+    }
+    this.#send(this.solid, counts);
+  }
+
+  /** The ones drawn in detail, with their wood: those in view. */
+  #fillNear(t, view) {
+    const counts = this.leafy.map(() => 0);
     const woodCounts = new Map();
     const putWood = (mesh, m, i, lod = -1e4) => {
       const slot = woodCounts.get(mesh) ?? 0;
@@ -291,60 +416,35 @@ export class CrownLod {
       mesh.setColorAt(slot, this.bark[i]);
       mesh.geometry.attributes.aLod.array[slot] = lod;
     };
-    const put = (i, k, lod) => {
-      const mesh = this.meshes[k];
-      const slot = counts[k]++;
-      mesh.setMatrixAt(slot, this.m[i]);
-      mesh.setColorAt(slot, _c.copy(this.col[i]));
-      mesh.geometry.attributes.aLod.array[slot] = lod;
-      mesh.geometry.attributes.aBare.array[slot] = this.bare[i];
-      mesh.geometry.attributes.aSpecies.array[slot] = this.leafRow[i];
-      return [mesh, slot];
-    };
-    for (let i = 0; i < this.items.length; i++) {
-      const leafy = !!(this.nextTier[i] & 1);
-      const close = !!(this.nextTier[i] & 2);
-      // (At the start, or after an edit, everything starts where it is.)
-      if (leafy !== this.isLeafy[i] && !force) {
-        this.since[i] = t;
-        this.fadingUntil = t + FADE_TIME;
-      }
-      this.isLeafy[i] = leafy;
-      this.isClose[i] = close;
-      const fading = t - this.since[i] < FADE_TIME;
+    const [cx, cz, cy] = this.at;
+    this.facing = view ? (this.facing ?? new Vector3()).copy(view.dir) : null;
+    for (const i of this.near) {
+      if (view) {
+        const [x, z, y] = this.pos[i];
+        const beyond = 3 + BEYOND * Math.hypot(x - cx, y - cy, z - cz);
+        this.shown[i] = view.sees(x, y, z, this.reach[i] + beyond) ? 1 : 0;
+      } else this.shown[i] = 1;
+      if (!this.shown[i]) continue;
+      const leafy = this.isLeafy[i];
       const s = this.since[i];
-      const a = leafy || fading ? put(i, this.shape[i], leafy ? s : -s) : null;
-      const b = !leafy || fading ? put(i, nLeafy + this.shape[i], leafy ? -s : s) : null;
-      // Where the editor moves it: the one it is becoming.
-      const [mesh, slot] = (leafy ? a : b) ?? a ?? b;
-      this.o.onDraw(this.items[i], mesh, slot);
-      if (this.plainWood) {
+      if (leafy || t - s < FADE_TIME) {
+        const slot = this.#put(this.leafy, counts, i, leafy ? s : -s);
+        if (leafy) this.o.onDraw(this.items[i], this.leafy[this.shape[i]], slot);
         // Plain branches with the leafy crown (fading with it).
-        if (a) putWood(this.woodMesh(this.plainWood, this.plainKey[i]), this.m[i], i, leafy ? s : -s);
-        // Close: detailed wood (sorted generously: the shader makes the
-        // switch at exactly closeR from where the camera is now).
-        if (close) {
-          if (this.closeKey[i]) putWood(this.woodMesh(this.closeWood, this.closeKey[i]), this.m[i], i);
-          if (this.tm && this.trunkKey[i]) putWood(this.woodMesh(this.closeTrunk, this.trunkKey[i]), this.tm[i], i);
-        }
+        if (this.plainWood) putWood(this.woodMesh(this.plainWood, this.plainKey[i]), this.m[i], i, leafy ? s : -s);
+      }
+      // Close: detailed wood (sorted generously: the shader makes the
+      // switch at exactly closeR from where the camera is now).
+      if (this.plainWood && this.isClose[i]) {
+        if (this.closeKey[i]) putWood(this.woodMesh(this.closeWood, this.closeKey[i]), this.m[i], i);
+        if (this.tm && this.trunkKey[i]) putWood(this.woodMesh(this.closeTrunk, this.trunkKey[i]), this.tm[i], i);
       }
     }
     for (const m of this.woodMeshes) {
       m.count = woodCounts.get(m) ?? 0;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.geometry.attributes.aLod.needsUpdate = true;
+      for (const a of [m.instanceMatrix, m.instanceColor, m.geometry.attributes.aLod]) send(a, m.count);
       m.boundingSphere = this.sphere;
     }
-    this.meshes.forEach((m, k) => {
-      m.count = counts[k];
-      m.geometry.attributes.aLod.needsUpdate = true;
-      m.geometry.attributes.aBare.needsUpdate = true;
-      m.geometry.attributes.aSpecies.needsUpdate = true;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.boundingSphere = this.sphere;
-    });
-    return true;
+    this.#send(this.leafy, counts);
   }
 }
