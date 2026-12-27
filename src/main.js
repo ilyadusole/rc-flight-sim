@@ -38,6 +38,7 @@ import { Panel } from './ui/panel.js';
 import { cloudSettingKey, loadSettings, saveSettings } from './ui/settings.js';
 import { EngineSound } from './audio/engine.js';
 import { LOCATION, listedLocations, clubAngle, clubToWorld, pilotSpot } from './sim/location.js';
+import { FramePacer } from './view/pacer.js';
 import { QUALITY, qualityPreset, viewDistance } from './world/quality.js';
 import { tunedDef, loadTuning } from './sim/tuning.js';
 import { GoogleTiles } from './world/googleTiles.js';
@@ -841,6 +842,7 @@ const panel = new Panel(document.getElementById('panel'), {
     if (key === 'aircraft' || key === 'aiFlyers' || key === 'aiAircraft') applyAi();
     if (key === 'aiFlyers') panel.render(); // shows or hides the AI aircraft choice
     if (key === 'windDir' || key === 'windSpeed') updateAiStripSoon();
+    if (key === 'fpsLimit' || key === 'vsync') applyPacing();
     if (key === 'location') changeField(value);
     if (key === 'grassDistance') world.setGrassDistance(value);
     // The scenery is built for these once, so they take effect on a reload.
@@ -865,7 +867,7 @@ const panel = new Panel(document.getElementById('panel'), {
   onReset: resetAircraft,
   perfReport: () => perf.report([
     `${LOCATION.name} · ${qualityPreset(settings).name} · ${CAMERA_LABELS[rig.mode]} · day ${settings.dayOfYear}, ${settings.timeOfDay} h · snow ${Math.round(world.snow.cover * 100)}%`,
-    `Scenery distance ${settings.viewDistance || 'unlimited'} · grass ${settings.grassDistance} · ${settings.aiFlyers} AI flyers · ${window.innerWidth}×${window.innerHeight} at ${window.devicePixelRatio}×`,
+    `Scenery distance ${settings.viewDistance || 'unlimited'} · grass ${settings.grassDistance} · ${settings.aiFlyers} AI flyers · ${settings.fpsLimit ? `limit ${settings.fpsLimit} fps` : 'no frame rate limit'} · vsync ${settings.vsync ? 'on' : 'off'} · ${window.innerWidth}×${window.innerHeight} at ${window.devicePixelRatio}×`,
     navigator.userAgent,
     '',
   ]),
@@ -1117,11 +1119,19 @@ paused = true; // until the splash is dismissed
 
 // --- Main loop -------------------------------------------------------------------
 let last = performance.now();
+const pacer = new FramePacer(frame, { gl: renderer.getContext() });
+applyPacing();
 const windTmp = new Vector3();
 const windsockPos = new Vector3(obstacles.windsock?.x ?? 0, obstacles.windsock?.height ?? 5, obstacles.windsock?.z ?? 0);
 
+/** The frame rate limit and vsync, from the settings. */
+function applyPacing() {
+  pacer.limit = perf.limit = Math.max(0, Number(settings.fpsLimit) || 0);
+  pacer.vsync = perf.vsync = settings.vsync !== false;
+}
+
 function frame(now) {
-  requestAnimationFrame(frame);
+  pacer.idle = paused;
   perf.begin('Flight');
   // (The first frame's timestamp can be just before `last`.)
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -1379,7 +1389,7 @@ renderer.render(world.scene, rig.camera);
 }
 setStage('Preparing the graphics…', 1);
 await nextFrame();
-requestAnimationFrame(frame);
+pacer.start();
 
 // Expose for debugging in the console.
 window.sim = {

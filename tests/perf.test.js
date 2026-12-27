@@ -161,6 +161,9 @@ describe('drawing times', () => {
     expect(heldBackBy({ frame: 30, cpu: 27, gpu: 9 })).toMatch(/processor/);
     expect(heldBackBy({ frame: 16.7, cpu: 4, gpu: 5 })).toMatch(/^nothing/);
     expect(heldBackBy({ frame: 30, cpu: 5, gpu: null })).toMatch(/screen/);
+    expect(heldBackBy({ frame: 33.3, cpu: 5, gpu: 8, limit: 30 })).toMatch(/limit \(30\)/);
+    expect(heldBackBy({ frame: 40, cpu: 5, gpu: 38, limit: 30 })).toBe('the graphics card');
+    expect(heldBackBy({ frame: 5, cpu: 1, gpu: 1, vsync: false })).not.toMatch(/screen/);
     expect(heldBackBy({ frame: 16.9, cpu: 12, gpu: null })).toMatch(/^nothing/);
   });
 });
