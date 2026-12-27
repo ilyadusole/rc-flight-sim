@@ -12,6 +12,7 @@
   },
   "span": 1.3,
   "cgFromLe": 0.065,
+  "canopy": false,
   "mass": 1.45,
   "inertia": [0.06, 0.105, 0.065],
   "aeroDihedralDeg": 1.5,

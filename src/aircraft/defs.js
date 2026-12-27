@@ -44,12 +44,14 @@ const WING_LIMITS = {
 
 /** A builder's entry from a model's JSON file, built-in tuning applied (no 3D model). */
 export function buildEntry(json) {
-  const { builder, tuning, model: _model, sound, ...opts } = json;
+  const { builder, tuning, model: _model, sound, canopy, ...opts } = json;
   const build = BUILDERS[builder];
   if (!build) throw new Error(`${json.id}: unknown builder "${builder}"`);
   let entry = build(fromJson(opts));
   // Built-in tuning: becomes the model's defaults (a changed prop is drawn too).
   if (tuning && Object.keys(tuning).length) entry = { ...entry, def: tunedDef(entry.def, tuning) };
+  // (No separate canopy on the 3D model: none to lose in a crash.)
+  if (canopy === false) entry = { ...entry, def: { ...entry.def, canopy } };
   // Set the strength before user tuning. A heavier battery adds weight
   // without making the spar stronger. Same 1 g estimate as wingFlex.
   const [positive, negative] = WING_LIMITS[builder];

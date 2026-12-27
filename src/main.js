@@ -140,6 +140,7 @@ const glare = new SunGlare();
 // the tiles only start when first wanted, and switching them off just hides
 // them: switching back on is free.
 let googleTiles = null;
+const NO_GOOGLE_KEY = 'Google scenery needs your own Google Maps API key: put it in Menu, View, Scenery.';
 const googleAvailable = () => !!(LOCATION.data && settings.googleKey);
 function showGoogle(on) {
   if (on && !googleTiles && googleAvailable()) {
@@ -167,7 +168,6 @@ function applyScenery() {
 
 // Scenery editor (E, or Menu → Flying → Edit scenery). It shows the built
 // scenery, with Google's tiles underneath only if you switch them on.
-let pausedBeforeEdit = false;
 const editor = new Editor({
   world,
   obstacles,
@@ -186,15 +186,14 @@ const editor = new Editor({
     document.getElementById('menu-btn').style.display = '';
     rig.setMode(rig.mode);
     rig.resize(window.innerWidth / window.innerHeight);
-    paused = pausedBeforeEdit;
+    pauseFor('editor', false);
   },
 });
 applyScenery();
 function openEditor() {
   if (editor.active) return;
   setMenu(false);
-  pausedBeforeEdit = false;
-  paused = true;
+  pauseFor('editor', true);
   showGoogle(false);
   document.getElementById('menu-btn').style.display = 'none';
   editor.open();
@@ -359,7 +358,17 @@ const videoLink = new VideoLink();
 const fpvVideo = new FpvVideo();
 const bodyUp = new Vector3();
 
+// Paused while anything here holds it: the start screen, the menu, the editor
+// or the pause key. Each lets go of its own, so P can't start the plane
+// flying behind an open menu.
+const pausedBy = new Set();
 let paused = false;
+function pauseFor(why, on) {
+  if (on) pausedBy.add(why);
+  else pausedBy.delete(why);
+  paused = input.paused = pausedBy.size > 0;
+}
+let volumeHeardUntil = 0; // (the menu's volume slider: heard as you move it)
 /** For the screen: 'FLAPS HALF' and so on, or '' with none (or up). */
 function flapLabel(ac) {
   if (!ac.def.flaps || (!ac.flaps && ac.servo.flap < 0.02)) return '';
@@ -414,6 +423,7 @@ function applySettings() {
   const cloudKey = cloudSettingKey(settings.graphics);
   world.setVolumetricClouds(cloudKey !== null && settings[cloudKey]);
   sound.volume = settings.volume;
+  sound.muted = !!settings.muted;
   osd.showHud = settings.showHud;
   const showTouch = settings.touchControls === 'on' || (settings.touchControls === 'auto' && (TOUCH_DEVICE || touchSeen));
   touch.setVisible(showTouch);
@@ -561,7 +571,7 @@ function resetAircraft() {
   // (Saved in the air: start in the air there, whatever the aircraft.)
   if (saved?.kind === 'air') {
     aircraft.resetInAir(new Vector3(saved.x, saved.y, saved.z), saved.h, saved.speed);
-    input.kb.throttle = 0.5;
+    input.setThrottle(0.5);
     saved = 'done';
   }
   // A float plane: on the water, where there is some, and you on its shore.
@@ -587,16 +597,16 @@ function resetAircraft() {
     const [x, z] = [base.start[0] + Math.sin(h) * lane * 4, base.start[1] + Math.cos(h) * lane * 4];
     if (settings.startMode === 'air') {
       aircraft.resetInAir(new Vector3(x, waterAt(x, z).level + 25 + lane * 4, z), h, 13);
-      input.kb.throttle = 0.5;
+      input.setThrottle(0.5);
     } else aircraft.resetOnGround(x, z, h);
   } else if (slope && !saved && settings.startMode === 'air') {
     const { x, y, z, h } = skiStart(lane, true);
     aircraft.resetInAir(new Vector3(x, y, z), h, 14);
-    input.kb.throttle = 0.5;
+    input.setThrottle(0.5);
   } else if (settings.startMode === 'air') {
     const [ax, az] = clubToWorld(RUNWAY.x, RUNWAY.z - 10 + lane * 8);
     aircraft.resetInAir(new Vector3(ax, 30 + lane * 4, az), heading, 14);
-    input.kb.throttle = 0.5;
+    input.setThrottle(0.5);
   } else if (entry.def.handLaunch) {
     // In the pilot's right hand at the flight line, half a metre ahead,
     // pointing along the runway into wind.
@@ -854,6 +864,8 @@ const panel = new Panel(document.getElementById('panel'), {
       googleTiles = null;
     }
     if (key === 'scenery' || key === 'googleKey') applyScenery();
+    if (key === 'scenery' && value === 'google' && !googleAvailable()) toast(NO_GOOGLE_KEY, 5000);
+    if (key === 'volume') volumeHeardUntil = performance.now() + 1500;
     if (key === 'startMode') resetAircraft();
     if (key === 'challenge' || key === 'challengeLevel' || key === 'balloonMinutes') {
       challenges.setMode(settings.challenge, false);
@@ -901,7 +913,7 @@ window.addEventListener('pointerdown', (e) => {
 
 function setMenu(open) {
   panel.show(open);
-  paused = open;
+  pauseFor('menu', open);
   if (!open) sound.start();
 }
 
@@ -955,7 +967,7 @@ input.onAction = (code) => {
       aircraft.cycleFlaps();
       break;
     case 'KeyP':
-      paused = !paused;
+      if (!pausedBy.has('menu') && !pausedBy.has('start')) pauseFor('key', !paused);
       break;
     case 'KeyU':
       settings.windArrows = !settings.windArrows;
@@ -973,7 +985,10 @@ input.onAction = (code) => {
       saveSettings(settings);
       break;
     case 'KeyM':
-      sound.muted = !sound.muted;
+      settings.muted = sound.muted = !sound.muted;
+      saveSettings(settings);
+      toast(sound.muted ? 'Sound off (M)' : 'Sound on');
+      if (panel.visible) panel.render();
       break;
     case 'KeyF':
       toggleFullscreen();
@@ -988,7 +1003,7 @@ input.onAction = (code) => {
         saveSettings(settings);
         applyScenery();
         if (panel.visible) panel.render();
-      }
+      } else if (LOCATION.data) toast(NO_GOOGLE_KEY, 5000);
       break;
     case 'Enter':
     case 'NumpadEnter':
@@ -1093,7 +1108,7 @@ document.getElementById('start').addEventListener('click', () => {
   document.getElementById('splash').remove();
   preview.dispose();
   sound.start();
-  paused = false;
+  pauseFor('start', false);
   if (inviteRoom) mpConnect();
 });
 window.addEventListener('pointerdown', () => sound.start(), { once: true });
@@ -1115,7 +1130,7 @@ challenges.setLevel(settings.challengeLevel, settings.balloonMinutes);
 syncUrl();
 resetAircraft();
 applyAi();
-paused = true; // until the splash is dismissed
+pauseFor('start', true); // until the splash is dismissed
 
 // --- Main loop -------------------------------------------------------------------
 let last = performance.now();
@@ -1356,6 +1371,7 @@ function frame(now) {
   const heard = watched ? watched.pilot.ac : aircraft;
   for (const p of ai.pilots) if (p.pilot.ac !== heard) p.pilot.ac.impacts?.splice(0);
   if (heard !== aircraft) aircraft.impacts?.splice(0);
+  sound.paused = paused && performance.now() > volumeHeardUntil;
   sound.update(heard, heard === aircraft ? dist : eye.distanceTo(heard.position), fpv, eye);
   perf.end(!paused);
 }
@@ -1410,6 +1426,7 @@ window.sim = {
   /** AI flyers (src/ml/aiFlyers.js). */
   ai,
   input,
+  sound,
   settings,
   challenges,
   selectAircraft,

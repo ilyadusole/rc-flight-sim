@@ -39,11 +39,27 @@ export function applyExpo(x, expo) {
   return (1 - expo) * x + expo * x * x * x;
 }
 
+/**
+ * Point a channel at another axis or button. The old one's calibration means
+ * nothing there, so it starts again at full travel.
+ */
+export function mapChannel(a, kind, index) {
+  if ((a.kind ?? 'axis') === kind && a.index === index) return;
+  a.kind = kind;
+  a.index = index;
+  a.min = -1;
+  a.max = 1;
+  a.center = 0;
+}
+
 export class Input {
   constructor() {
     this.config = this.#load();
     this.keys = new Set();
     this.kb = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
+    // W or S took the throttle from a transmitter: where its stick was then
+    // (null: the stick has it). Moving the stick takes it back.
+    this.stickLeftAt = null;
     /** On-screen sticks (set by main.js on touch devices). */
     this.touch = null;
     this.output = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
@@ -57,11 +73,13 @@ export class Input {
     this.detecting = false; // finding a switch for the menu: don't act on it
     this.rateLevel = 0; // dual rates: 0 full .. 2 low
     this.throttleCut = false;
+    this.paused = false; // (set by main.js)
     this._lastGamepadActivity = -Infinity;
     this.useGamepad = false;
 
     window.addEventListener('keydown', (e) => {
-      if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      // (Esc still closes the menu from one of its sliders or lists.)
+      if (e.code !== 'Escape' && e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       this.keys.add(e.code);
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.onAction(e.code);
@@ -153,6 +171,32 @@ export class Input {
     return a.invert ? -v : v;
   }
 
+  /** Set the throttle for a start in the air (a transmitter's stick stays the boss of its own). */
+  setThrottle(v) {
+    this.kb.throttle = v;
+    this.stickLeftAt = null;
+    this.touch?.setThrottle(v);
+  }
+
+  /**
+   * W and S: `step` more throttle, from wherever it is now. The on-screen
+   * stick moves with it. A transmitter's can't, so the keyboard keeps the
+   * throttle until that stick is moved.
+   */
+  #keyThrottle(step, pad, touch) {
+    if (!pad) this.stickLeftAt = null;
+    if (step) {
+      if (pad && this.stickLeftAt === null) this.kb.throttle = pad.throttle;
+      if (touch) this.kb.throttle = touch.throttle;
+      this.kb.throttle = clamp(this.kb.throttle + step, 0, 1);
+      if (pad) this.stickLeftAt = pad.throttle;
+      if (touch) {
+        this.touch.setThrottle(this.kb.throttle);
+        touch.throttle = this.touch.read().throttle; // (a thumb on it holds it)
+      }
+    } else if (this.stickLeftAt !== null && Math.abs(pad.throttle - this.stickLeftAt) > 0.04) this.stickLeftAt = null;
+  }
+
   update(dt) {
     const cfg = this.config;
     // --- Keyboard (smoothed so taps are not full-deflection jolts) ---
@@ -167,8 +211,8 @@ export class Input {
       const d = target[ch] - this.kb[ch];
       this.kb[ch] += clamp(d, -rate, rate);
     }
-    if (k.has('KeyW')) this.kb.throttle = clamp(this.kb.throttle + dt * 0.6, 0, 1);
-    if (k.has('KeyS')) this.kb.throttle = clamp(this.kb.throttle - dt * 0.6, 0, 1);
+    // (Not while paused: in the editor these keys fly the camera.)
+    const push = this.paused ? 0 : (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); // throttle up or down
     const kbActive = target.roll || target.pitch || target.yaw || k.has('KeyW') || k.has('KeyS');
 
     // --- Gamepad / transmitter ---
@@ -203,8 +247,9 @@ export class Input {
     const touchVals = !padVals && this.touch?.visible ? this.touch.read() : null;
     const sticks = padVals || touchVals;
     this.source = sticks && !kbActive ? (padVals ? 'transmitter' : 'touch') : 'keyboard';
+    this.#keyThrottle(push * dt * 0.6, padVals, touchVals);
     for (const ch of CHANNELS) {
-      const kbUsed = ch === 'throttle' ? !sticks : Math.abs(this.kb[ch]) > 1e-3;
+      const kbUsed = ch === 'throttle' ? !sticks || this.stickLeftAt !== null : Math.abs(this.kb[ch]) > 1e-3;
       this.raw[ch] = sticks && !kbUsed ? sticks[ch] : this.kb[ch];
     }
 

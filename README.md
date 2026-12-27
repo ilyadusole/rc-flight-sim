@@ -579,6 +579,8 @@ The radio has to send the switch: in EdgeTX give it a channel under *Mixes*
 Keyboard fallback: arrows = aileron/elevator, A/D = rudder, W/S = throttle,
 Hand launch: before throttling up, aileron or rudder turns you round and elevator walks you forward or back, to aim clear of trees.
 R = reset, X = save start position, C = camera, G = flight assist, Q = flaps (Super Cub), B = smoke, P = pause, H = HUD, M = mute, Esc = menu.
+W and S also work with a transmitter plugged in: the keyboard keeps the throttle until you move that stick. On a touch screen the throttle stick moves with them.
+P stays paused through opening and closing the menu; press it again to carry on. M is remembered (it's also under Volume in Menu → Flying).
 
 *Start* (Menu → Flying) is *On the runway* (the field's own take-off spot), *In the air* (30 m up) or *Saved position* (greyed out until there is one): press X wherever you are, on the ground and stopped, in the air (height, heading and speed), or with a hand-launch model in your hand after walking and turning, and you start there from then on. One saved position per field, kept in this browser.
 

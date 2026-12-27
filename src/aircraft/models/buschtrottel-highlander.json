@@ -24,6 +24,7 @@
     "aileronDeg": 22,
     "elevatorDeg": 17
   },
+  "canopy": false,
   "mass": 0.45,
   "tailIncidenceDeg": 4,
   "rollTrim": 0,

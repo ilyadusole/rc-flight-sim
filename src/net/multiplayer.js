@@ -80,8 +80,7 @@ export class Multiplayer {
     ws.onclose = () => {
       if (ws !== this.ws) return;
       this.ws = null;
-      for (const p of this.peers.values()) this.onEvent('leave', p);
-      this.peers.clear();
+      this.#dropPeers();
       if (!this.wantClose && this.status !== 'error') this.#setStatus('error', 'Disconnected.');
       else if (this.wantClose) this.#setStatus('off');
     };
@@ -94,8 +93,7 @@ export class Multiplayer {
       const ws = this.ws;
       this.ws = null;
       ws.close();
-      for (const p of this.peers.values()) this.onEvent('leave', p);
-      this.peers.clear();
+      this.#dropPeers();
     }
     this.#setStatus('off');
   }
@@ -118,6 +116,13 @@ export class Multiplayer {
     this.name = name;
     this.aircraft = aircraft;
     if (this.connected) this.ws.send(JSON.stringify({ t: 'info', name, aircraft }));
+  }
+
+  /** You left, not them: off first, so it isn't announced as each of them leaving. */
+  #dropPeers() {
+    if (this.status === 'on') this.status = 'off';
+    for (const p of this.peers.values()) this.onEvent('leave', p);
+    this.peers.clear();
   }
 
   #setStatus(status, error = '') {

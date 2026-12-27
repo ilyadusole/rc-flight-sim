@@ -17,7 +17,7 @@ const REF_CHORD = 0.28;
 const REF_STAGGER = 0.06;
 
 /** Reference layout, with the wings placed for a given CG position. */
-function referenceLayout(cgFromUpperLeRef) {
+function referenceLayout(cgFromUpperLeRef, dihedral) {
   const upperLeX = cgFromUpperLeRef;
   return {
     span: REF_SPAN,
@@ -27,7 +27,7 @@ function referenceLayout(cgFromUpperLeRef) {
     upperLeX,
     lowerY: -0.10,
     upperY: 0.17,
-    dihedral: 2.5 * deg, // as on the model (4.5 made rudder roll it 72° in a second)
+    dihedral, // as on the model, 2.5° (4.5 made rudder roll it 72° in a second)
     incidence: 2.0 * deg,
     lowerRootZ: 0.08,
     // Tailplane, nose and cockpit measured off a 3D model of the S.E.5a
@@ -73,6 +73,7 @@ function scaleLayout(r, k) {
  * @param {object} o.gear           { wheelK, wheelC, skidK, skidC, hardK, hardC, wheelCrash, skidCrash }
  * @param {object} [o.trim]         { roll, pitch, yaw } stick units
  * @param {string} [o.defaultAssist] 'off' | 'as3x' | 'safe'
+ * @param {number} [o.dihedral]    of both wings (rad)
  * @param {number} [o.upperWingDihedralEffect] extra effective dihedral of the upper wing (rad)
  */
 export function buildSE5a(o) {
@@ -80,7 +81,7 @@ export function buildSE5a(o) {
   const s = (v) => v * k;
   const s2 = (v) => v * k * k;
 
-  const ref = referenceLayout(o.cgFromUpperLe / k);
+  const ref = referenceLayout(o.cgFromUpperLe / k, o.dihedral ?? 2.5 * deg);
   if (o.gear.wheelX !== undefined) ref.wheel.x = o.gear.wheelX / k; // axle position (m ahead of the CG)
   ref.prop.radius = o.propRadius / k;
   const G = scaleLayout(ref, k);
