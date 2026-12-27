@@ -331,9 +331,9 @@ const BOHINJ = {
     windsock: { x: -250, z: -498, height: 5 },
     // Levelled for take-offs: there, by the bridge and in the village (launch.js).
     levels: [
-      { x0: -342, x1: -228, z0: -522, z1: -502, y: -1.1, fade: 26 },
+      { x0: -350, x1: -222, z0: -530, z1: -495, y: -1.1, fade: 26 },
       { x0: 110, x1: 130, z0: -222, z1: -156, y: -2.4, fade: 14 },
-      { x0: 260, x1: 280, z0: 190, z1: 256, y: 5.7, fade: 18 },
+      { x0: 260, x1: 280, z0: 222, z1: 288, y: 6.2, fade: 18 },
     ],
     lake: { x:-1838, z:-375, rx:2460, rz:750, angle:0, level:-5, depth:12, alpine:true, bohinj:true },
     // (From the little beach by the bridge.)

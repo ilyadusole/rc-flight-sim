@@ -57,7 +57,7 @@ COP = 'https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_
 OSM = 'https://api.openstreetmap.org/api/0.6/'
 LAKE_REL = 11315147
 # The launch strips (levels in src/sim/location.js), with room round them: kept clear of trees and shrubs.
-STRIPS = [(-350, -530, -220, -494), (106, -226, 134, -110), (255, 184, 285, 272)]
+STRIPS = [(-350, -530, -220, -494), (106, -226, 134, -110), (255, 222, 285, 306)]
 
 cache = sys.argv[1]
 c_, s_ = math.cos(TURN), math.sin(TURN)
@@ -397,10 +397,12 @@ def main():
         sides = sorted([math.dist(box[0], box[1]), math.dist(box[1], box[2])])
         area = sides[0] * sides[1] * fill
         kind = b['kind']
+        if area < 80 and b['h'] == 8.5:  # (nothing in the scan, so no height of its own: a hut under the trees)
+            b['h'] = 3.2
         if kind in ('kozolec', 'hayrack', 'hay_rack') or 'kozol' in kind:
             h = min(8, max(4.5, b['h']))
             buildings.append({'pts': box, 'h': round(h, 1), 'eave': round(h * .62, 1), 'kind': 'hayrack'})
-        elif sides[0] > 3 and sides[0] < 19 and fill > .48 and area < 480:  # (L-shaped ones too: a house, not a block of flats)
+        elif sides[0] > 1.5 and sides[0] < 19 and fill > .48 and area < 480:  # (L-shaped ones too: a house, not a block of flats)
             h = min(14, max(3.2, b['h']))
             low = area < 45 or h < 4
             buildings.append({'pts': box, 'h': round(h, 1), 'eave': round(max(2.1, h - (.26 if low else .34) * sides[0]), 1), 'kind': 'shed' if low else 'chalet'})

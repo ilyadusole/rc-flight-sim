@@ -26,7 +26,7 @@ export const launches = {
   bohinj: {
     lakeside: { name: 'Stara Fužina, by the lake' },
     bridge: { name: 'River meadow, by the bridge', x: 120, z: -215, bearing: 180, mow: true, hint: 'The church and the bridge are ahead to the right. Go round over the lake and fly through the arches from the water.' },
-    village: { name: 'Ribčev Laz meadow', x: 270, z: 195, bearing: 180, mow: true },
+    village: { name: 'Ribčev Laz meadow', x: 270, z: 227, bearing: 180, mow: true },
   },
   dolomites: {
     bridge: { name: 'Bridge meadow', hint: 'Aim for the middle arch. Keep the wings level about 6 m above the lake.' },

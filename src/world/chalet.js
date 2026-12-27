@@ -147,3 +147,37 @@ export function drawHayrack(b, quad) {
   }
   return true;
 }
+
+/** A small timber barn or shed: weathered boards on a low stone footing, a plank door and a tiled roof. */
+export function drawBarn(b, quad, tri, rnd) {
+  const g = b.gable;
+  if (!g) return false;
+  const p = (u, y, v) => [g.cx + g.ax * u - g.az * v, y, g.cz + g.az * u + g.ax * v];
+  const L = g.halfL;
+  const W = g.halfW;
+  const timber = TIMBER[Math.floor(rnd() * TIMBER.length)];
+  const roof = ROOF[Math.floor(rnd() * ROOF.length)];
+  const foot = Math.min(b.eave - 0.8, b.y0 + 0.8);
+  const ring = [[-L, -W], [L, -W], [L, W], [-L, W]];
+  ring.forEach(([a, c], i) => {
+    const [d, e] = ring[(i + 1) % 4];
+    const len = Math.hypot(d - a, e - c);
+    quad(p(a, b.y0, c), p(d, b.y0, e), p(d, foot, e), p(a, foot, c), 0xb3aa9b);
+    quad(p(a, foot, c), p(d, foot, e), p(d, b.eave, e), p(a, b.eave, c), timber, S.timber, Math.max(1, Math.round(len / 2.2)), 1);
+  });
+  for (const u of [-L, L]) tri(p(u, b.eave, -W), p(u, b.eave, W), p(u, b.ridge, 0), timber, S.timber, [0, 0, W, 0, W / 2, -(b.ridge - b.eave) / 2.4]);
+  const door = Math.min(0.8, W * 0.5);
+  const top = Math.min(b.y0 + 2.4, b.eave - 0.1);
+  quad(p(L + 0.05, b.y0, -door), p(L + 0.05, b.y0, door), p(L + 0.05, top, door), p(L + 0.05, top, -door), 0x7d6245, S.timber, 1, 1);
+  const slope = (b.ridge - b.eave) / W;
+  const [out, end, thick] = [0.45, 0.5, 0.14];
+  const low = b.eave - slope * out;
+  for (const side of [-1, 1]) {
+    const v = side * (W + out);
+    quad(p(-L - end, low + thick, v), p(L + end, low + thick, v), p(L + end, b.ridge + thick, 0), p(-L - end, b.ridge + thick, 0), roof, S.tile, L, W / 2);
+    quad(p(-L - end, low, v), p(L + end, low, v), p(L + end, b.ridge, 0), p(-L - end, b.ridge, 0), 0x8a735c, S.timber, L, W);
+    quad(p(-L - end, low, v), p(L + end, low, v), p(L + end, low + thick, v), p(-L - end, low + thick, v), 0x4c301c);
+    for (const u of [-L - end, L + end]) quad(p(u, low, v), p(u, b.ridge, 0), p(u, b.ridge + thick, 0), p(u, low + thick, v), 0x4c301c);
+  }
+  return true;
+}

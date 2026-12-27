@@ -1133,8 +1133,8 @@ export class World {
       const tex = RUNWAY.style === 'cricket' ? cricketPitchTexture(RUNWAY) : runwayTexture();
       const strip = new MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2 });
       const rw = new Mesh(g, addLandingShadows(addSnowCover(addTurfRelief(addStripGrass(addCloudShadows(strip)), true), { sparkle: true })));
-      // Just above the physics ground (y = 0); polygonOffset prevents z-fighting.
-      rw.position.set(RUNWAY.x, 0.002, RUNWAY.z);
+      // Just above the physics ground, which is level there; polygonOffset prevents z-fighting.
+      rw.position.set(RUNWAY.x, heightAt(RUNWAY.x, RUNWAY.z) + 0.002, RUNWAY.z);
       rw.receiveShadow = true;
       rw.userData.kind = 'runway';
       this.club.add(rw);

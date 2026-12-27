@@ -91,3 +91,22 @@ it('keeps trees and bushes off the launch strips, the bridge and the water', () 
   const deep = p => { const w = env.water.at(p.x, p.z); return w && w.level - env.ground.heightAt(p.x, p.z) > .5; };
   expect(plants.filter(deep).length).toBeLessThan(5);
 });
+
+it('keeps buildings off the launch strips and gives the AI flyers the mown runway', async () => {
+  const { chooseStrip } = await import('../src/ml/fieldStrip.js');
+  const { pilotSpot } = await import('../src/sim/location.js');
+  for (const { x0, x1, z0, z1 } of LOCATION.layout.levels) {
+    expect(env.obstacles.buildings.filter(b => b.x1 > x0 && b.x0 < x1 && b.z1 > z0 && b.z0 < z1)).toEqual([]);
+  }
+  const [x, z] = pilotSpot();
+  const strip = chooseStrip({ windFromDeg: 270, windSpeed: 3, ground: env.ground, obstacles: env.obstacles, pilot: { x, z } });
+  expect(strip.kind).toBe('runway');
+});
+
+it('has level ground under the whole mown strip, as it is drawn (a flat sheet)', () => {
+  const { x, z, length, width } = LOCATION.layout.runway;
+  const y = env.ground.baseHeightAt(x, z);
+  for (let a = -length / 2; a <= length / 2; a += 5) for (let b = -width / 2; b <= width / 2; b += 4) {
+    expect(Math.abs(env.ground.baseHeightAt(x + a, z + b) - y)).toBeLessThan(0.002);
+  }
+});
