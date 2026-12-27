@@ -32,6 +32,7 @@ import { seasonFor } from './seasons.js';
 import { broadleafCrown, conifer, trunk, coniferTrunk, simpleTrunk, blobCrown, addLeafShading, leafUniforms } from './trees.js';
 import { fluffyCrown, crownWood, fluffyConifer, coniferWood, makeFluffy, fluffyDepthMaterial, pickAsBall, setLeafDetail, setLeafSpecies, leafTexture, LEAF_ROWS } from './fluffy.js';
 import { ChangingPictures, CrownLod, ViewCone, addLodFade, addCloseSwitch, closeUniforms } from './lod.js';
+import { SOLID, byDistance } from './layers.js';
 import { LowCloud } from './mist.js';
 import { crownDepthMaterial } from './shadows.js';
 import { addSnowCover, snowUniforms, snowVisibility } from './snow.js';
@@ -456,6 +457,40 @@ export function inTiles(geo, material, seg, n) {
   return group;
 }
 
+const HILLY = 40; // m between a site's highest and lowest ground, to be worth hillDepth
+
+/**
+ * The hills' depth, drawn before anything else, so what's behind them costs
+ * next to nothing: the ground's own tiles again, with no colour, set back a
+ * touch so that the real ground still draws over them. Null where it's flat.
+ * `beds`: the lake's and river's, where the ground has holes for them: tiles
+ * with any of those are left out (or they'd hide the bed).
+ */
+export function hillDepth(tiles, beds = []) {
+  const all = new Box3();
+  for (const t of tiles.children) all.union(t.geometry.boundingBox);
+  if (!(all.max.y - all.min.y > HILLY)) return null;
+  const holes = [];
+  for (const bed of beds) {
+    bed.updateWorldMatrix(true, false);
+    const p = bed.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) holes.push(new Vector3().fromBufferAttribute(p, i).applyMatrix4(bed.matrixWorld));
+  }
+  const material = new MeshBasicMaterial({ colorWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
+  const group = new Group();
+  for (const t of tiles.children) {
+    const { min, max } = t.geometry.boundingBox;
+    const m = 40; // (a hole can reach a little past the bed's edge)
+    if (holes.some((v) => v.x > min.x - m && v.x < max.x + m && v.z > min.z - m && v.z < max.z + m)) continue;
+    const mesh = new Mesh(t.geometry, material);
+    mesh.renderOrder = SOLID.hills;
+    mesh.raycast = () => {}; // (the editor picks the ground itself)
+    group.add(mesh);
+  }
+  group.userData.perfPart = 'Ground';
+  return group.children.length ? group : null;
+}
+
 export class World {
   /** @param {import('../sim/obstacles.js').Obstacles} obstacles */
   /**
@@ -647,6 +682,7 @@ export class World {
         }
       }`);
     this.sky = sky;
+    sky.renderOrder = SOLID.sky;
     this.scene.add(sky);
     this.nightDome = nightDome();
     this.stars = starField();
@@ -732,12 +768,14 @@ export class World {
     const u = this.nightDome.material.uniforms;
     const deep = smooth(-2, -12, el);
     u.opacity.value = smooth(3, -3, el);
+    this.nightDome.visible = u.opacity.value > 0;
     u.zenith.value.copy(TWILIGHT_ZENITH).lerp(NIGHT_ZENITH, deep);
     u.horizon.value.copy(TWILIGHT_HORIZON).lerp(NIGHT_HORIZON, smooth(0, -9, el));
     u.glow.value.copy(TWILIGHT_GLOW).multiplyScalar(1 - smooth(-4, -14, el));
     u.sunDir.value.copy(this.sunDir);
     // Stars fade in as it gets dark; the moon is shown when it is up.
     this.stars.material.opacity = night;
+    this.stars.visible = night > 0;
     this.moon.visible = moon.elevation > -2;
     this.moon.material.opacity = 0.25 + 0.75 * smooth(0, -8, el);
     this.moon.position.copy(this.moonDir).multiplyScalar(8500);
@@ -1031,6 +1069,7 @@ export class World {
     // A lake (src/sim/lake.js): its bed and banks, and the water (water.js).
     const lake = makeLake(tex);
     if (lake) {
+      lake.bed.renderOrder = SOLID.ground;
       this.scene.add(lake.bed, lake.water);
       this.builtScenery.push(lake.bed, lake.water);
       this.lake = lake;
@@ -1038,8 +1077,14 @@ export class World {
     // A river (src/world/river.js) and the roads (roads.js) of a real site.
     this.river = makeRiver(tex);
     if (this.river) {
+      this.river.bed.renderOrder = SOLID.ground;
       this.scene.add(...Object.values(this.river));
       this.builtScenery.push(...Object.values(this.river));
+    }
+    this.hills = hillDepth(ground, [this.lake?.bed, this.river?.bed].filter(Boolean));
+    if (this.hills) {
+      this.scene.add(this.hills);
+      this.builtScenery.push(this.hills);
     }
     this.ponds = makeLakes();
     const d = LOCATION.data;
@@ -1666,6 +1711,8 @@ export class World {
     const all = !view || !!this.shadows?.light.shadow.needsUpdate;
     for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom, view, all)) this.#syncTwigs(lod);
     this.ski?.move(this.liftTime, this.lodAt, view);
+    // (The nearest ground first: see layers.js.)
+    for (const o of this.terrainMesh?.children ?? []) o.renderOrder = SOLID.ground + byDistance(o.geometry.boundingBox.distanceToPoint(camPos));
   }
 
   /**

@@ -3,6 +3,7 @@
 // cost far less to draw. Re-sorted as the camera moves (not every frame:
 // only once it has gone a little way), so flying FPV past a far wood brings
 // its trees in leafy.
+import { SOLID, byDistance } from './layers.js';
 import { InstancedMesh, Color, Frustum, Matrix4, InstancedBufferAttribute, Sphere, Vector3, Box3 } from 'three';
 import { leafState, leafName } from './species.js';
 import { LEAF_ROWS } from './fluffy.js';
@@ -597,12 +598,19 @@ export class CrownLod {
     const putWood = (mesh, m, i, lod = LONG_AGO) => {
       const slot = woodCounts.get(mesh) ?? 0;
       woodCounts.set(mesh, slot + 1);
+      first(mesh, i, slot);
       mesh.setMatrixAt(slot, m);
       mesh.setColorAt(slot, this.bark[i]);
       mesh.geometry.attributes.aLod.array[slot] = lod;
     };
     const [cx, cz, cy] = this.at;
     this.facing = view ? (this.facing ?? new Vector3()).copy(view.dir) : null;
+    // Nearest first, so those behind are hidden before they're drawn
+    // (src/world/layers.js): the trees of each kind, and the kinds.
+    this.off ??= new Float32Array(this.items.length);
+    for (const i of this.near) this.off[i] = Math.hypot(this.pos[i][0] - cx, this.pos[i][2] - cy, this.pos[i][1] - cz);
+    this.near.sort((a, b) => this.off[a] - this.off[b]);
+    const first = (mesh, i, slot) => { if (!slot) mesh.renderOrder = SOLID.trees + byDistance(this.off[i]); };
     for (const i of this.near) {
       if (view) {
         const [x, z, y] = this.pos[i];
@@ -614,6 +622,7 @@ export class CrownLod {
       const s = this.since[i];
       if (leafy || t - s < FADE_TIME) {
         const slot = this.#put(this.leafy, counts, i, leafy ? s : -s);
+        first(this.leafy[this.shape[i]], i, slot);
         if (leafy) this.o.onDraw(this.items[i], this.leafy[this.shape[i]], slot);
         // Plain branches with the leafy crown (fading with it).
         if (this.plainWood) putWood(this.woodMesh(this.plainWood, this.plainKey[i]), this.m[i], i, leafy ? s : -s);

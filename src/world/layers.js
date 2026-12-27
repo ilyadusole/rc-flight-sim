@@ -11,3 +11,18 @@ export const LAYER = {
   paint: -17, // a challenge's lines and rings on the grass
   shadow: -16, // the planes' and balloons' (over the paint too)
 };
+
+// ... and of the solid things: nearest first, as far as possible, so the
+// graphics card needn't work out the colour of what's hidden behind them (it
+// checks the depth first, and skips it). Leafy trees, nearest first; then all
+// else (0); then the ground, its nearest tiles first; the sky last of all,
+// only where it shows.
+export const SOLID = {
+  hills: -3, // (only their depth: world.js hillDepth)
+  trees: -2, // (to -1, by distance)
+  ground: 20, // (to 21, by distance)
+  sky: 30,
+};
+
+/** Where in its band (0 to 1) something `d` metres off goes. */
+export const byDistance = (d) => d / (d + 200);
