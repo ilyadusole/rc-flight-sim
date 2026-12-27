@@ -10,6 +10,7 @@
 // a Lambert material so it takes the scene's light, haze and mist.
 import { PlaneGeometry, Mesh, MeshLambertMaterial, Color, Vector3, Vector2, Float32BufferAttribute } from 'three';
 import { FLOAT_GLSL, rippleUniforms } from '../view/floatRipples.js';
+import { bohinjReflection } from './bohinj.js';
 import { bridge, halfSpan } from '../sim/dolomites.js';
 import { LAKE, LAKE_GLSL, lakeExtent } from '../sim/lake.js';
 import { addTurfRelief } from './relief.js';
@@ -137,33 +138,11 @@ export const waterUniforms = {
 export function makeLake(groundTexture) {
   if (!LAKE) return null;
   const half = lakeExtent();
-  const seg = Math.ceil((half * 2) / (LAKE.alpine ? 3 : BED_STEP));
-
-  // The bed and banks: the same ground material as the terrain (grass,
-  // snow, cloud shadows), drawing only where the lake carves the ground.
-  const bedGeo = new PlaneGeometry(half * 2, half * 2, seg, seg);
-  bedGeo.rotateX(-Math.PI / 2);
-  bedGeo.translate(LAKE.x, 0, LAKE.z);
-  const p = bedGeo.attributes.position;
-  const colors = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    p.setY(i, heightAt(p.getX(i), p.getZ(i)));
-    // (Vertex colours as light as the terrain's round here.)
-    colors.set([0.9, 0.97, 0.8], i * 3);
-    if (LAKE.alpine) bedGeo.attributes.uv.setXY(i, .5 + p.getX(i) / TERRAIN_SIZE, .5 - p.getZ(i) / TERRAIN_SIZE);
-  }
-  bedGeo.setAttribute('color', new Float32BufferAttribute(colors, 3));
-  bedGeo.computeVertexNormals();
-  const bedDetail = addGroundDetail(new MeshLambertMaterial({ map: groundTexture, vertexColors: true }), { lakeBed: true, alpine: LAKE.alpine });
-  const bedMat = addSnowCover(addCloudShadows(LAKE.alpine ? addTurfRelief(bedDetail) : bedDetail));
-  const bed = new Mesh(bedGeo, bedMat);
-  bed.receiveShadow = true;
-  bed.userData.kind = 'terrain';
-
+  const bed = LAKE.bohinj ? null : makeBed(half, groundTexture);
   // The water.
   const waterGeo = new PlaneGeometry(half * 2, half * 2, 1, 1);
   waterGeo.rotateX(-Math.PI / 2);
-  const mat = new MeshLambertMaterial({ color: LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
+  const mat = new MeshLambertMaterial({ color: LAKE.bohinj ? new Color(.008,.118,.105) : LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
     shader.vertexShader = shader.vertexShader
@@ -214,7 +193,7 @@ export function makeLake(groundTexture) {
           // The water itself: the bed through the shallows, peaty and dark
           // where deep (the lit colour of the material, as the scene lights it).
           vec3 body = outgoingLight * waveLight(wake, v);
-          ${LAKE.alpine ? `
+          ${LAKE.bohinj ? bohinjReflection : LAKE.alpine ? `
           // Intersect the reflected ray with the viaduct elevation.
           float spanZ = ${bridge.z.toFixed(1)} - xz.y;
           float travel = spanZ / (abs(r.z) > .001 ? r.z : .001);
@@ -248,4 +227,31 @@ export function makeLake(groundTexture) {
   water.renderOrder = LAYER.water;
   water.userData.kind = 'water';
   return { bed, water };
+}
+
+function makeBed(half, groundTexture) {
+  const seg = Math.ceil((half * 2) / (LAKE.alpine ? 3 : BED_STEP));
+
+  // The bed and banks: the same ground material as the terrain (grass,
+  // snow, cloud shadows), drawing only where the lake carves the ground.
+  const bedGeo = new PlaneGeometry(half * 2, half * 2, seg, seg);
+  bedGeo.rotateX(-Math.PI / 2);
+  bedGeo.translate(LAKE.x, 0, LAKE.z);
+  const p = bedGeo.attributes.position;
+  const colors = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    p.setY(i, heightAt(p.getX(i), p.getZ(i)));
+    // (Vertex colours as light as the terrain's round here.)
+    colors.set([0.9, 0.97, 0.8], i * 3);
+    if (LAKE.alpine) bedGeo.attributes.uv.setXY(i, .5 + p.getX(i) / TERRAIN_SIZE, .5 - p.getZ(i) / TERRAIN_SIZE);
+  }
+  bedGeo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  bedGeo.computeVertexNormals();
+  const bedDetail = addGroundDetail(new MeshLambertMaterial({ map: groundTexture, vertexColors: true }), { lakeBed: true, alpine: LAKE.alpine });
+  const bedMat = addSnowCover(addCloudShadows(LAKE.alpine ? addTurfRelief(bedDetail) : bedDetail));
+  const bed = new Mesh(bedGeo, bedMat);
+  bed.receiveShadow = true;
+  bed.userData.kind = 'terrain';
+
+  return bed;
 }

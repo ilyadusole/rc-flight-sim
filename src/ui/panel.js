@@ -805,7 +805,7 @@ export class Panel {
         el('li', {}, 'Line of sight: you stand at the flight line like a real RC pilot. Auto-zoom keeps the model visible at distance.'),
         el('li', {}, "FPV: from the pilot's seat looking past the guns and the radiator, or a top-wing camera pod. Adjust uptilt and FOV under View."),
         el('li', {}, 'Chase: a follow camera, handy for learning.')),
-      ...(LOCATION.data ? [el('h3', {}, `${LOCATION.name} scenery`), el('p', { class: 'hint' }, LOCATION.data.credits)] : []),
+      ...(LOCATION.data || LOCATION.credits ? [el('h3', {}, `${LOCATION.name} scenery`), el('p', { class: 'hint' }, LOCATION.data?.credits ?? LOCATION.credits)] : []),
     ];
   }
 

@@ -8,6 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
+import { valley } from './bohinjTerrain.js';
 import { alpineHeight } from './dolomites.js';
 import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
@@ -186,6 +187,7 @@ function realHeight(x, z) {
 
 /** The terrain shape, before it is sampled onto the grid. */
 function shapeHeight(x, z) {
+  if (LOCATION.layout.bohinj) return valley(x,z) + lakeCarve(x,z);
   if (LOCATION.layout.dolomites) return alpineHeight(x, z, fbm);
   return LOCATION.data ? realHeight(x, z) : homeHeight(x, z);
 }
@@ -199,7 +201,7 @@ function shapeHeight(x, z) {
 // 7 km in 25 m cells; a site with mountains baked round it covers them, in
 // cells the size of their grid's.
 const FAR = LOCATION.data?.far;
-export const TERRAIN_SIZE = FAR ? (FAR.n - 1) * FAR.cell : 7000;
+export const TERRAIN_SIZE = FAR ? (FAR.n - 1) * FAR.cell : LOCATION.layout.bohinj ? 17920 : 7000;
 const CELL = FAR ? FAR.cell : 25;
 // A site can have finer cells near the middle and coarser ones far off:
 // layout.cells, [[out to, cell], ...] in metres. The same lines run right
@@ -249,10 +251,10 @@ export function gridHeight(ix, iz) {
  * river (src/sim/routes.js) carved into them: exact, finer than the grid.
  */
 export function heightAt(x, z) {
-  return withRiver(x, z, gridSurfaceAt(x, z) + lakeCarve(x, z));
+  return withRiver(x, z, gridSurfaceAt(x, z) + (LOCATION.layout.bohinj ? 0 : lakeCarve(x, z)));
 }
 
-/** The grid's own surface (its triangles), without the lake or river. */
+/** The grid's own surface. Bohinj has its lake bed in the grid itself. */
 export function gridSurfaceAt(x, z) {
   const fx = gridIndex(x);
   const fz = gridIndex(z);

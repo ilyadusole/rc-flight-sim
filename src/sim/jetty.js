@@ -5,6 +5,7 @@ import { heightAt } from './terrain.js';
 
 export const JETTY = LAKE && (() => {
   // Put the pier beside the float launch, clear of the centre arch.
+  if (LAKE.bohinj) return { x:-58, z:31, dx:0, dz:-1, length:27, width:2.6, y:-4.3 };
   if (LAKE.alpine) {
     const z = -264;
     let x = 145;

@@ -318,7 +318,25 @@ const DOLOMITES = {
   },
 };
 
-export const LOCATIONS = [WATERBEACH, HOME, IMPINGTON, GLOCKNERHOF, REITERALM, DOLOMITES];
+const BOHINJ = {
+  id: 'bohinj', name: 'Lake Bohinj · Slovenia',
+  summary: 'Ribčev Laz at the eastern end of Lake Bohinj. Fly past St John the Baptist and through the twin arches of Janezov most.',
+  credits: 'Map © OpenStreetMap contributors (ODbL, openstreetmap.org/copyright). Terrain via AWS Terrain Tiles, Mapzen / NASA SRTM. Textures by Poly Haven (CC0). Landmark dimensions estimated.',
+  layout: {
+    bohinj: true, pilot: [-25, 113], takeoff: { x: -31, z: 121, heading: 270 },
+    runway: { x:-75, z:121, length:104, width:16 },
+    field: { x:-75, z:121, r:58 }, pilotPad:null, cars:[],
+    windsock: { x:-39, z:101, height:5 },
+    lake: { x:-1838, z:-375, rx:2460, rz:750, angle:0, level:-5, depth:12, alpine:true, bohinj:true },
+    water: { pilot:[-73,27], start:[-77,-9] },
+    cells: [[72,1.5],[216,4],[648,12],[1920,24],[5120,64],[8960,128]],
+    coniferMix: [['spruce',80],['larch',20]],
+    alpine: { from: -50 }, haze:.48,
+    snowLine: [[1,210,90],[105,1020,100],[180,1820,120],[250,1600,90],[330,650,90]],
+  },
+};
+
+export const LOCATIONS = [WATERBEACH, HOME, IMPINGTON, GLOCKNERHOF, REITERALM, DOLOMITES, BOHINJ];
 
 /**
  * The fields to offer in the lists (start screen, menu): all but any marked

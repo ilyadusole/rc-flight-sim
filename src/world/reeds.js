@@ -2,6 +2,7 @@
 // site's), and the club's jetty.
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshLambertMaterial, Quaternion, Vector3 } from 'three';
 import { LOCATION } from '../sim/location.js';
+import { banks } from '../sim/bohinj.js';
 import { LAKE, lakeQ } from '../sim/lake.js';
 import { heightAt } from '../sim/terrain.js';
 import { JETTY, jettyAt, jettyPosts } from '../sim/jetty.js';
@@ -88,7 +89,9 @@ export function reedSpots() {
     }
     if (spots.length) out.push(spots);
   };
-  if (LAKE) {
+  if (LAKE?.bohinj) {
+    for (const side of [1,2]) walk(banks.filter(([x]) => x > -440 && x < 200).map(p => [p[0],p[side]]), LAKE.level, 7+side);
+  } else if (LAKE) {
     const ring = [];
     for (let i = 0; i < 180; i++) {
       const a = (i * Math.PI) / 90;
