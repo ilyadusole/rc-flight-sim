@@ -843,7 +843,7 @@ function reloadKeepingRoom(field = LOCATION.id) {
 }
 // Players only meet others at the same field: the room on the server is
 // the code plus the field (none for the made-up field).
-const fieldRoom = (room) => (LOCATION.data ? `${room.slice(0, 20)}-${LOCATION.id.slice(0, 3).toUpperCase()}` : room);
+const fieldRoom = (room) => (LOCATION.id !== 'home' ? `${room.slice(0, 20)}-${LOCATION.id.slice(0, 3).toUpperCase()}` : room);
 
 function newRoomCode() {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -855,7 +855,7 @@ const panel = new Panel(document.getElementById('panel'), {
   input,
   mp,
   newRoomCode,
-  inviteLink: () => `${location.origin}${location.pathname}?room=${encodeURIComponent(mp.baseRoom ?? mp.room)}${LOCATION.data ? `&field=${LOCATION.id}` : ''}${settings.mpServer ? `&server=${encodeURIComponent(settings.mpServer)}` : ''}`,
+  inviteLink: () => `${location.origin}${location.pathname}?room=${encodeURIComponent(mp.baseRoom ?? mp.room)}${LOCATION.id !== 'home' ? `&field=${LOCATION.id}` : ''}${settings.mpServer ? `&server=${encodeURIComponent(settings.mpServer)}` : ''}`,
   onMpConnect: () => {
     mpConnect();
     panel.render();

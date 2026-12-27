@@ -103,6 +103,7 @@ describe('the lists of fields', () => {
       ['impington', 'High School Field'],
       ['glocknerhof', 'Austrian Valley Flying Club'],
       ['reiteralm', 'Ski Resort'],
+      ['dolomites', 'Dolomites · Alpine Lake'],
     ]);
   });
 

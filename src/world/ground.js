@@ -325,7 +325,7 @@ ${mownGlsl()}
 
         // Farmland beyond: fields on a jittered grid, each its own crop,
         // with dark hedgerows along the boundaries.
-        float farm = smoothstep(380.0, 470.0, rField);
+        float farm = ${LOCATION.layout.dolomites ? '0.0' : 'smoothstep(380.0, 470.0, rField)'};
 #endif
         if (farm > 0.0) {
           vec2 fp = vec2(p.x * 0.96 + p.y * 0.28, -p.x * 0.28 + p.y * 0.96); // fields don't line up with the runway
@@ -350,7 +350,7 @@ ${mownGlsl()}
           g = mix(g, field, farm);
         }
 
-#ifndef REAL_GROUND
+#if !defined(REAL_GROUND) && ${LOCATION.layout.dolomites ? 0 : 1}
         // Dirt track and gravel car park by the club hut.
         float dTrack = ${trackDist};
         float trackMix = 1.0 - smoothstep(1.4, 2.4, dTrack);
@@ -461,6 +461,16 @@ ${mownGlsl()}
           float mulch = cover.g * litter * (1.0 - mown) * (0.3 + 0.7 * gNoise(p * 2.8));
           g = mix(g, vec3(0.18, 0.091, 0.032), nearWood * grassy * mulch);
         }
+        ${LOCATION.layout.dolomites ? `
+        // Pale limestone bedding, with darker vertical fissures and scree.
+        float elevation = vGroundWorld.y;
+        float exposed = smoothstep(220., 435., elevation + 80. * gNoise(p / 130.));
+        float stratum = gNoise(vec2(elevation * .17 + 2.5 * gNoise(p / 56.), p.x * .02));
+        float cleft = gNoise(p * .088 + vec2(elevation * .012));
+        vec3 limestone = mix(vec3(.28,.26,.25), vec3(.54,.49,.45), stratum);
+        limestone *= .55 + .72 * cleft;
+        g = mix(g, limestone, exposed);
+        ` : ''}
         diffuseColor.rgb *= g;
       `).replace('#include <opaque_fragment>', `${CONTACT_GLSL}
         #include <opaque_fragment>`);

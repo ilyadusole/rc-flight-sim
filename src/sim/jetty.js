@@ -4,6 +4,13 @@ import { LAKE, lakeQ } from './lake.js';
 import { heightAt } from './terrain.js';
 
 export const JETTY = LAKE && (() => {
+  // Put the pier beside the float launch, clear of the centre arch.
+  if (LAKE.alpine) {
+    const z = -264;
+    let x = 145;
+    while (x > 0 && lakeQ(x, z) > 1.13) x -= .25;
+    return { x, z, dx: -1, dz: 0, length: 20, width: 1.8, y: LAKE.level + .5 };
+  }
   const l = Math.hypot(LAKE.x, LAKE.z);
   const [dx, dz] = [LAKE.x / l, LAKE.z / l];
   let s = 0;

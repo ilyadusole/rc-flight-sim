@@ -14,6 +14,7 @@ import { LOCATION } from '../sim/location.js';
 import { addGroundDetail } from './ground.js';
 import { addCloudShadows } from './clouds.js';
 import { addSnowCover } from './snow.js';
+import { FLOAT_GLSL } from '../view/floatRipples.js';
 import { waterUniforms } from './water.js';
 import { LAYER } from './layers.js';
 
@@ -255,6 +256,7 @@ function waterMaterial(still) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', /* glsl */ `#include <common>
         varying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;
+        ${FLOAT_GLSL}
         uniform float uWaterTime;
         uniform vec2 uWaterWind;
         uniform vec3 uSkyHorizon, uSkyZenith, uSunDir, uSunGlint, uTreeLine;
@@ -330,6 +332,8 @@ function waterMaterial(still) {
           // Wind on top of it, a little.
           sl += (rvNoise((vRiverWorld.xz - uWaterWind * uWaterTime * 0.12) / 0.33).yz * 0.05) * min(length(uWaterWind) / 8.0, 1.0) * (1.0 - smoothstep(0.05, 0.2, pf));
           vec2 slope = vFlow * sl.x + vec2(vFlow.y, -vFlow.x) * sl.y;
+          vec2 wake = floatSlope(vRiverWorld.xz, pf);
+          slope += wake;
           vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
           float cosv = max(dot(n, v), 0.02);
           // (Far off, the ripples too small to see still tilt it: less like
@@ -343,7 +347,7 @@ function waterMaterial(still) {
           float az = atan(r.z, r.x);
           float tops = 0.2 + 0.06 * sin(az * 9.0 + vSt.x / 31.0) + 0.04 * sin(az * 23.0 + vSt.x / 13.0);
           sky = mix(uTreeLine, sky, smoothstep(tops - 0.1, tops + 0.1, r.y));
-          vec3 body = outgoingLight;
+          vec3 body = outgoingLight * waveLight(wake, v);
           // Boils of siltier water, brighter crests; browner at the edge.
           body *= 0.9 + 0.2 * rvNoise(vec2(vSt.x - uWaterTime * 1.2, vSt.y * 1.6) / 9.0).x + 0.5 * (wave.x - 0.15) * rough;
           body = mix(body * vec3(1.05, 0.95, 0.78), body, smoothstep(0.2, 2.5, inside));

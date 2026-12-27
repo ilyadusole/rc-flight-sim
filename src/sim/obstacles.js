@@ -21,6 +21,7 @@ import { landmarks, landmarkShapes } from './landmarks.js';
 import { JETTY, jettyAt, jettyPosts } from './jetty.js';
 import { heightAt } from './terrain.js';
 import { lakeQ, LAKE } from './lake.js';
+import { alpineTrees, bridgeShapes, vaultContact } from './dolomites.js';
 import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
 import { trunkThickness, coniferBase, coniferWidth } from '../world/species.js';
@@ -167,6 +168,13 @@ function makeTrees() {
   const trees = [];
   let rnd = 12345;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  if (LOCATION.layout.dolomites) {
+    alpineTrees(rand, (x, z, h) => {
+      if (lakeQ(x, z) < 1.09) return;
+      trees.push(dressTree({ x, y: heightAt(x, z), z, h, conifer: true, rot: rand() * Math.PI * 2 }, rand));
+    });
+    return trees;
+  }
   for (let i = 0; i < 1800; i++) {
     let x;
     let z;
@@ -206,6 +214,7 @@ function makeBushes() {
   let rnd = 78;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
   const out = [];
+  if (LOCATION.layout.dolomites) return out;
   const add = (x, z, h, w) => out.push({
     id: treeId(x, z), x, z, h, w, turn: rand() * Math.PI * 2,
     tint: [0.24 + rand() * 0.05, 0.36 + rand() * 0.12, 0.13 + rand() * 0.05], shape: out.length % 2,
@@ -311,7 +320,7 @@ export class Obstacles {
       // ... and is as wide as its species grows (unless edited or surveyed).
       if (t.conifer && t.crownW == null) t.crownW = coniferWidth(t);
     });
-    this.shapes = [];
+    this.shapes = LOCATION.layout.dolomites ? bridgeShapes() : [];
     this.lifts = LOCATION.data?.ski ? liftLines(LOCATION.data.ski) : [];
     for (const line of this.lifts) {
       for (const t of line.towers) {
@@ -556,7 +565,8 @@ export class Obstacles {
         let k = 0;
         for (let i = 1; i < 6; i++) if (d[i] < d[k]) k = i;
         const n = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]][k];
-        return { depth: d[k], nx: n[0], ny: n[1], nz: n[2] };
+        const face = { depth: d[k], nx: n[0], ny: n[1], nz: n[2] };
+        return s.arch == null ? face : vaultContact(s.arch, x, y, face);
       }
       case 'cable': {
         const { a, b } = s;

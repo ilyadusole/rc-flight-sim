@@ -5,6 +5,7 @@ import { updateGrassWind } from './grassWind.js';
 import { bakeContacts } from './contacts.js';
 import { addTurfRelief } from './relief.js';
 import { Meadow } from './meadow.js';
+import { viaduct } from './viaduct.js';
 import { AlpineScatter } from './alpine.js';
 import { Woodland } from './woodland.js';
 import { addBark } from './bark.js';
@@ -533,7 +534,7 @@ export class World {
     // the site has the country round about baked (its mountains are cheap
     // to draw and the woods are on their map). Some sites have clearer air
     // (layout.haze: mountain air, where you see the peaks).
-    const closeIn = LOCATION.data?.far ? 0 : 1.3 / (opts.viewDistance ?? Infinity);
+    const closeIn = LOCATION.data?.far || LOCATION.layout.dolomites ? 0 : 1.3 / (opts.viewDistance ?? Infinity);
     const haze = Math.max(0.00028 * (LOCATION.layout.haze ?? 1), closeIn);
     // Haze, mist and low cloud: src/world/volfog.js.
     installVolumetricFog(haze);
@@ -1101,6 +1102,7 @@ export class World {
     };
     const more = [
       this.ponds,
+      LOCATION.layout.dolomites && part('Stone bridge', viaduct()),
       part('Water', makeReeds()),
       part('Roads and rails', d?.roads && drawRoads(d)),
       part('Fences, cars, tents', d?.goals?.length && drawGoals(d.goals, heightAt)),

@@ -267,8 +267,10 @@ published leaves the live page on the older build.
 
 Pick the **FMS Super Cub on floats** and it starts on the water, with you on
 the shore: the lake at the Country Flying Club, the big lake west of Barrack
-Field, the long one south of High School Field, or the Drau at the Austrian
-Valley. The Ski Resort has no water: there it slides on the snow or grass.
+Field, the long one south of High School Field, the Drau at the Austrian
+Valley, or the east shore of the alpine lake in the Dolomites. The Ski Resort has no water: there it slides on the snow or grass.
+
+Moving floats leave ripples on both lakes and rivers. The waves spread, drift with the current and fade after liftoff. They affect the reflections only.
 
 - **Taxi** at about a fifth throttle, steering with the rudder (it turns the
   water rudders too). Let go and it turns into the wind by itself.
@@ -405,6 +407,7 @@ A link can specify a site, for example `?field=home&launch=lakeside`.
 | High School Field | Central trees | West playing field, East playing field |
 | Austrian Valley Flying Club | Club flight line | North runway end, South runway end |
 | Ski Resort | Silver Jet gondola | Forest clearing, Chalet meadow |
+| Dolomites · Alpine Lake | Bridge meadow | Spruce hollow, East shore |
 
 Barrack Field is the default.
 
@@ -415,6 +418,7 @@ Barrack Field is the default.
 | **High School Field** | The sports field at Impington Village College, Cambridgeshire, made the same way: with the guided busway, pitch markings, tennis courts, pylons, Cawcutts Lake and Impington Mill. `?field=impington`. |
 | **Austrian Valley Flying Club** | The Hotel Glocknerhof's model airfield at Berg im Drautal, Carinthia (Austria), in the Drau valley under the hotel: a 200 m mown grass runway running roughly north-south between the access road and a maize field, the pits behind a 5 m safety net, the big green and white pyramid tent, cars along the road. You stand at the net near the north end, facing east. 2 × 2 km round it from the BEV's 1 m laser-scan heights (ground, ~5000 trees, conifers told from broadleaves by how dark they are from above, building heights), coloured from basemap.at aerial photos, with OpenStreetMap building outlines; and 14 × 14 km of the mountains round the valley (up to ~2500 m) from the same heights every 32 m, coloured from the aerial photos. The roads, farm tracks and railway are surfaces of their own (asphalt with its paint and repairs, gravel, ballast and rails, masts and wires), following OpenStreetMap, and the Drau flows past south of the field in its own channel: glacier water with ripples carried on the current, reflections, foam and boulders along the banks. `?field=glocknerhof`. |
 | **Ski Resort** | [The slopes at the top of the Silver Jet](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm), the main gondola of the Reiteralm ski area above Schladming, at 1362 m, facing north over the Enns valley to the Dachstein. The strip lies just below the top station with the gondola passing on your left; hand-launch models point downhill. The seasons are real: groomed pistes, skiers and running lifts from about late November to mid-April, a mown alpine meadow in the summer (*Weather → Snow → Off* for bare ground whatever the date). The separate 30 m start and saved positions also work. |
+| **Dolomites · Alpine Lake** | A fictional valley inspired by the Italian Dolomites. [Fly from Bridge meadow](https://jonsole.github.io/rc-flight-sim/dev/?field=dolomites&launch=bridge&plane=buschtrottel-shockcub) or [taxi from the east shore](https://jonsole.github.io/rc-flight-sim/dev/?field=dolomites&plane=fms-super-cub-1300-floats). The viaduct has seven stone arches. Aim through the centre at about 6 m above water level. The side openings narrow towards the banks. |
 
 In **Flying → Launch site**, choose the Silver Jet gondola, the [forest clearing](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm&launch=forest&plane=buschtrottel-shockcub) or the [chalet meadow](https://jonsole.github.io/rc-flight-sim/dev/?field=reiteralm&launch=meadow&plane=buschtrottel-highlander).
 The two extra strips are fictional. Blue and white poles mark the near end and middle, orange and white the far end.

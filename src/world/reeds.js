@@ -93,7 +93,7 @@ export function reedSpots() {
     for (let i = 0; i < 180; i++) {
       const a = (i * Math.PI) / 90;
       let r = 0;
-      while (r < 120 && lakeQ(LAKE.x + Math.cos(a) * r, LAKE.z + Math.sin(a) * r) < 0.99) r += 0.25;
+      while (r < Math.max(LAKE.rx, LAKE.rz) * 1.32 && lakeQ(LAKE.x + Math.cos(a) * r, LAKE.z + Math.sin(a) * r) < 0.99) r += 0.25;
       ring.push([LAKE.x + Math.cos(a) * r, LAKE.z + Math.sin(a) * r]);
     }
     walk(ring, LAKE.level, 5);

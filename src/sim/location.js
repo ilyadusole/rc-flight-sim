@@ -300,7 +300,25 @@ const REITERALM = {
 };
 
 /** In the order they're listed; the first is the default. */
-export const LOCATIONS = [WATERBEACH, HOME, IMPINGTON, GLOCKNERHOF, REITERALM];
+const DOLOMITES = {
+  id: 'dolomites',
+  name: 'Dolomites · Alpine Lake',
+  summary: 'A fictional alpine lake between limestone towers. Fly north from the meadow through the middle arch of the stone viaduct.',
+  layout: {
+    dolomites: true, angle: -90, pilot: [0, 36], takeoff: { x: 0, z: 28, heading: 0 },
+    runway: { x: -10, z: 0, length: 96, width: 16 },
+    field: { x: 0, z: 0, r: 85 }, pilotPad: null, cars: [],
+    windsock: { x: 0, z: -16, height: 5 },
+    lake: { x: 0, z: -274, rx: 90, rz: 210, angle: 0, level: -1.1, depth: 10, alpine: true },
+    water: { pilot: [135, -250], start: [80, -250] },
+    cells: [[224, 4], [640, 8], [2400, 16], [3500, 44]],
+    coniferMix: [['spruce', 80], ['larch', 20]],
+    alpine: { from: -50 }, haze: .62,
+    snowLine: [[1, 100, 70], [105, 540, 80], [180, 723, 75], [250, 700, 90], [330, 360, 90]],
+  },
+};
+
+export const LOCATIONS = [WATERBEACH, HOME, IMPINGTON, GLOCKNERHOF, REITERALM, DOLOMITES];
 
 /**
  * The fields to offer in the lists (start screen, menu): all but any marked

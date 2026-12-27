@@ -8,6 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
+import { alpineHeight } from './dolomites.js';
 import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
 import { inRiver, roadAt, withRiver } from './routes.js';
@@ -185,6 +186,7 @@ function realHeight(x, z) {
 
 /** The terrain shape, before it is sampled onto the grid. */
 function shapeHeight(x, z) {
+  if (LOCATION.layout.dolomites) return alpineHeight(x, z, fbm);
   return LOCATION.data ? realHeight(x, z) : homeHeight(x, z);
 }
 

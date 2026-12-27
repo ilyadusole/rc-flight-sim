@@ -23,6 +23,11 @@ export const launches = {
     north: { name: 'North runway end', x: 10.6, z: -37.9, bearing: 169 },
     south: { name: 'South runway end', x: 45.9, z: 143.9, bearing: 349 },
   },
+  dolomites: {
+    bridge: { name: 'Bridge meadow', hint: 'Aim for the middle arch. Keep the wings level about 6 m above the lake.' },
+    spruce: { name: 'Spruce hollow', x: -192, z: -196, bearing: 0, mow: true },
+    shore: { name: 'East shore', x: 190, z: -250, bearing: 270, mow: true },
+  },
   reiteralm: { gondola: { name: launchNames.gondola }, ...skiStrips },
 };
 
@@ -41,7 +46,8 @@ export function fieldStart(site, lane = 0, distance = 8) {
 export function fieldStrips(field) {
   return Object.values(launches[field] ?? {}).filter(s => s.mow).map(s => {
     const { x, z } = fieldStart(s, 0, 28);
-    return { x, z, length: s.bearing === 90 ? 56 : 16, width: s.bearing === 90 ? 16 : 56 };
+    const across = s.bearing % 180 === 90;
+    return { x, z, length: across ? 56 : 16, width: across ? 16 : 56 };
   });
 }
 
