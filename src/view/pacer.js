@@ -6,7 +6,7 @@
 // one a refresh (so there's no tearing), but the one it shows is fresher.
 
 /** The slider's steps (frames a second; 0: no limit). */
-export const FPS_LIMITS = [20, 24, 30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 200, 240, 0];
+export const FPS_LIMITS = [20, 24, 30, 40, 45, 48, 50, 55, 60, 72, 75, 83, 90, 100, 120, 144, 165, 180, 200, 240, 0];
 
 /** The step for a saved limit (the nearest, or no limit). */
 export function limitStep(fps) {

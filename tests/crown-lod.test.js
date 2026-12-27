@@ -243,3 +243,44 @@ it('changes back from where it had got to, and not at all on a jump', () => {
   expect(shown()).toEqual([]);
   clock.mockRestore();
 });
+
+it('draws the nearest trees first, and the kind with the nearest before the others', () => {
+  const material = new MeshBasicMaterial();
+  // [x, kind]: a mix of distances, two kinds.
+  const items = [[90, 0], [30, 1], [60, 0], [15, 0], [110, 1], [70, 1]];
+  const lod = new CrownLod(items, {
+    matrix: ([x], m) => m.makeScale(4, 4, 4).setPosition(x, 5, 0),
+    color: (_, out) => out, shape: ([, kind]) => kind,
+    leafy: [new BoxGeometry(), new BoxGeometry()], solid: [new PlaneGeometry(), new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+  });
+  const xs = (m) => Array.from({ length: m.count }, (_, i) => m.instanceMatrix.array[i * 16 + 12]);
+  lod.update(0, 0, true, 2, 1);
+  expect(lod.leafy.map(xs)).toEqual([[15, 60, 90], [30, 70, 110]]);
+  expect(lod.leafy[0].renderOrder).toBeLessThan(lod.leafy[1].renderOrder);
+  expect(lod.leafy[1].renderOrder).toBeLessThan(0);
+  lod.update(125, 0, true, 2, 1); // from the other end
+  expect(lod.leafy.map(xs)).toEqual([[90, 60, 15], [110, 70, 30]]);
+  expect(lod.leafy[1].renderOrder).toBeLessThan(lod.leafy[0].renderOrder);
+});
+
+it('a changing tree\'s picture is hidden by the slope it stands on, as it was at rest', () => {
+  const material = new MeshBasicMaterial();
+  const fades = new ChangingPictures(new PlaneGeometry(), material);
+  // A 45 degree slope, up to the east: the height above it is (y - x) / sqrt 2.
+  const k = Math.SQRT1_2;
+  const asked = [];
+  const lod = new CrownLod([[60, 60], [200, 200]], {
+    matrix: ([x, y], m) => m.makeScale(4, 4, 4).setPosition(x, y, 0),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, fades, radius: 100, onDraw() {},
+    ground: (x, z) => { asked.push([x, z]); return [-k, k, 0, 0]; },
+  });
+  lod.update(-50, 0, true, 60, 1);
+  lod.update(-30, 0, false, 60, 1); // comes within reach
+  expect(fades.mesh.count).toBe(1);
+  expect(asked).toEqual([[60, 0]]); // (only those that change, and once)
+  const plane = [...fades.mesh.geometry.attributes.aGround.array.slice(0, 4)];
+  plane.forEach((v, i) => expect(v).toBeCloseTo([-k, k, 0, 0][i], 6));
+});

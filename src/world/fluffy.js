@@ -679,6 +679,20 @@ function limbForks(seed, index, [x, y, z, r], lo, hi) {
 }
 
 /**
+ * The cards (six corners each) in the order to draw them: outermost first,
+ * so that those inside are mostly hidden by the time they're drawn (as with
+ * the trees themselves: src/world/layers.js). `up`: how far height counts.
+ */
+function outsideFirst(pos, index, up = 1) {
+  const cards = [];
+  for (let i = 0; i < index.length; i += 6) {
+    const k = 3 * index[i];
+    cards.push({ i, d: Math.hypot(pos[k], up * pos[k + 1], pos[k + 2]) });
+  }
+  return cards.sort((a, b) => b.d - a.d).flatMap(({ i }) => index.slice(i, i + 6));
+}
+
+/**
  * A leafy crown (unit size, like broadleafCrown): cards over its clumps.
  * Every card is four vertices at its centre; the shader spreads them out to
  * face the camera (aCorner), at its size, turned (aCard: size, the point in
@@ -801,7 +815,7 @@ export function fluffyCrown(seed, detail = 2, shrub = false) {
   geo.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   geo.setAttribute('aCorner', new Float32BufferAttribute(corner, 2));
   geo.setAttribute('aCard', new Float32BufferAttribute(card, 3));
-  geo.setIndex(index);
+  geo.setIndex(outsideFirst(pos, index));
   // The cards reach out past their centres: bounds for culling.
   geo.boundingSphere = new Sphere(new Vector3(), bound);
   return geo;
@@ -1452,7 +1466,7 @@ function cardPusher() {
     geo.setAttribute('aCorner', new Float32BufferAttribute(a.corner, 2));
     geo.setAttribute('aCard', new Float32BufferAttribute(a.card, 3));
     geo.setAttribute('aFlat', new Float32BufferAttribute(a.flat, 3));
-    geo.setIndex(a.index);
+    geo.setIndex(outsideFirst(a.pos, a.index, 0.35));
     geo.boundingSphere = new Sphere(new Vector3(), radius);
     return geo;
   };
