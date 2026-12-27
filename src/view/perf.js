@@ -47,6 +47,7 @@ export function sceneryParts(world) {
     put('Leafy trees', lod.leafy);
     put('Tree pictures', lod.solid);
   }
+  put('Tree pictures', world.changing?.mesh);
   if (world.fluffy) put('Plain trunks', world.trees?.trunks, world.trees?.conTrunks);
   put('Grass and plants', world.woodland?.meshes, world.meadow?.meshes, world.alpine?.group);
   put('Building detail', world.buildingDetails?.mesh, world.roofSnow?.group, world.hutSnow?.group);

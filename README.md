@@ -503,7 +503,8 @@ Leafy trees and bushes switch to distant pictures according to crown size,
 camera height and zoom. Small hedges switch sooner than mature trees.
 Zooming in restores detail up to the range set by graphics quality.
 Detail reaches a quarter further round the plane you're watching, and less far
-towards the edges of the view.
+towards the edges of the view. As a tree changes, its picture is blended away
+over the solid leafy tree, over about a second and a half.
 The change is visual only. Collisions and wind still use the full scenery.
 
 Barrack Field and High School Field scenery contains Environment Agency LIDAR data (heights and intensity) © Environment Agency
