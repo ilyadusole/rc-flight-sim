@@ -11,7 +11,9 @@ import { addCloudShadows } from './clouds.js';
 import { snowUniforms } from './snow.js';
 import { GRASS_WIND_GLSL, grassWindUniforms } from './grassWind.js';
 import { inLake } from '../sim/lake.js';
+import { roadAt } from '../sim/routes.js';
 import { onTrack } from './woodland.js';
+import { canopy } from './canopy.js';
 import { plantFade } from './plantFade.js';
 import { grassRange } from './quality.js';
 import { WASH_GLSL, washUniforms } from './grassWash.js';
@@ -126,6 +128,8 @@ export class Meadow {
     const range = grassRange(quality, setting);
     this.radius = range.rough;
     this.near = range.cut;
+    // (On an alp it grows all over the mountainside, not only on the field.)
+    this.alp = !!LOCATION.data?.ski && !!LOCATION.layout.alpine;
     // Grid recentres every 6 m. Five metres covers the diagonal movement.
     const cells = (2 * (this.radius + 5)) ** 2;
     this.cut = batch('cut', this.near, (4 * (this.near + 5)) ** 2);
@@ -202,8 +206,9 @@ export class Meadow {
     const x = Math.round(camera.x / 6) * 6, z = Math.round(camera.z / 6) * 6;
     // Skip whole batches once the camera climbs above their fade range.
     // The flying fields are levelled around y=0. Allow for sloping edges.
-    const high = (camera.y ?? 0) > this.radius + 12;
-    const aboveCut = (camera.y ?? 0) > this.near + 12;
+    const above = (camera.y ?? 0) - (this.alp ? heightAt(camera.x, camera.z) : 0);
+    const high = above > this.radius + 12;
+    const aboveCut = above > this.near + 12;
     if (x === this.x && z === this.z && high === this.high && aboveCut === this.aboveCut) return false;
     this.aboveCut = aboveCut;
     this.high = high;
@@ -216,7 +221,8 @@ export class Meadow {
     if (high) return true;
     const obj = new Object3D(), tint = new Color(), up = new Vector3(0, 1, 0), normal = new Vector3();
     const plant = (px, pz, cut, rnd) => {
-      if (!inField(px, pz) || inLake(px, pz)) return;
+      if ((!this.alp && !inField(px, pz)) || inLake(px, pz)) return;
+      if (this.alp && (roadAt(px, pz) || Math.max(canopy.sample(px, pz, 0), canopy.sample(px, pz, 1)) > 0.3)) return;
       if (!LOCATION.data && onTrack(px, pz)) return;
       const surface = bareSurfaceAt(px, pz);
       if (surface !== (cut ? SURFACES.grass : SURFACES.rough)) return;
@@ -241,7 +247,7 @@ export class Meadow {
     };
     for (const cut of [true, false]) {
       // Without a separate mowing layout the entire field is cut.
-      if (cut ? aboveCut : !LOCATION.layout.mown) continue;
+      if (cut ? aboveCut : !LOCATION.layout.mown && !this.alp) continue;
       const r = (cut ? this.near : this.radius) + 5, step = cut ? 0.5 : 1;
       for (let i = x - r; i < x + r; i += step) for (let j = z - r; j < z + r; j += step) {
         const seed = (Math.imul(2 * i, 73856093) ^ Math.imul(2 * j, 19349663)) >>> 0;

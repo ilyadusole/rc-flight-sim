@@ -412,6 +412,9 @@ signs and netting are visual details. The grooming, the scraped streaks skiers
 leave and the banks along the edges follow each piste (`src/world/pisteSnow.js`);
 the snow's lumps come from a scan, "Snow 03" from [Poly Haven](https://polyhaven.com)
 (CC0: `src/world/snowRelief.js`). The lifts are drawn by `src/world/lifts.js`.
+In summer the slopes are alpine meadow (`src/world/alpine.js`: lush and dry
+turf, dwarf heath, cattle steps, boulders and alpenrose), and the forest tracks,
+roads and bike trails are OpenStreetMap's, one of them traced from the photo.
 
 To rebake, run `python3 tools/bake_reiteralm.py /tmp/reiteralm-data` with
 NumPy, SciPy, Pillow, pyproj, tifffile and imagecodecs installed (about ten
@@ -421,7 +424,8 @@ tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) for the
 mountains beyond, adapted [basemap.at](https://basemap.at/) aerial colours
 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and
 [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
-for runs, lifts and building footprints. The derived map
+for runs, lifts and building footprints. `python3 tools/bake_tracks.py reiteralm --osm <extract.osm>`
+then adds the tracks. The derived map
 data is available in `src/locations/reiteralm.json` under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
@@ -520,11 +524,14 @@ Phone GPS adds 2–5 m on top, so averaging and open ground matter.
 
 ### Real surfaces
 
-Close up, brick, roof tiles, metal sheets, plaster, boards, tarmac, gravel and
-bark are small scans from [Poly Haven](https://polyhaven.com) (CC0), baked by
-`python3 tools/bake_scans.py <folder>` into `src/world/scans/` (about 0.6 MB)
+Close up, brick, roof tiles, metal sheets, plaster, boards, tarmac, gravel,
+bark, short turf, mountain meadow and stony track are small scans from [Poly Haven](https://polyhaven.com) (CC0), baked by
+`python3 tools/bake_scans.py <folder>` into `src/world/scans/` (about 0.8 MB)
 and drawn by `src/world/scans.js`. They only vary a surface's own colour, so its
 tint still comes from the scenery code, and from far off it looks plain.
+
+Snow lies on roofs as a smooth blanket, rounded over the ridge and edges, with
+icicles under some eaves (`src/world/roofSnow.js`).
 
 ## Flying with your transmitter
 

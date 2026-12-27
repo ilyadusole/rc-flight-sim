@@ -9,6 +9,7 @@ import { addFacades, surface as S } from './facades.js';
 import { buildingTrim } from './buildingDetails.js';
 import { drawHotel } from './glocknerhof.js';
 import { drawChalet } from './chalet.js';
+import { RoofPlanes, roofSeed } from './roofSnow.js';
 
 const WALLS = {
   house: ['#ffe0cd', '#ffd799', '#e6c6a0', '#e1b7aa', '#fff6e0'],
@@ -24,15 +25,18 @@ export function buildingsMesh(buildings, site = LOCATION.id, details) {
   const pos = [];
   const col = [];
   const bay = [], rise = [];
-  let base;
+  const roofAt = []; // (roofSnow.js)
+  const planes = new RoofPlanes();
+  let base, seedOf = 1;
   const c = new Color();
   let seed = 9;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const tint = new Color();
-  const tri = (a, b, d, colour, layer = S.plain, uv = [0, 1, 1, 1, .5, 0]) => {
+  const tri = (a, b, d, colour, layer = S.plain, uv = [0, 1, 1, 1, .5, 0], onRoof) => {
     pos.push(...a, ...b, ...d);
     rise.push(a[1] - base, b[1] - base, d[1] - base);
+    for (let i = 0; i < 3; i++) roofAt.push(...(onRoof?.[i] ?? [0, 0, 0, 0]));
     tint.set(colour);
     for (let i = 0; i < 3; i++) {
       col.push(tint.r, tint.g, tint.b);
@@ -40,14 +44,27 @@ export function buildingsMesh(buildings, site = LOCATION.id, details) {
     }
   };
   // Bottom left, bottom right, top right, top left.
+  // (A roof plane: its eaves along the bottom, its ridge along the top.)
   const quad = (a, b, d, e, colour, layer, u = 1, v = 1) => {
-    tri(a, b, d, colour, layer, [0, v, u, v, u, 0]);
-    tri(a, d, e, colour, layer, [0, v, u, 0, 0, 0]);
+    let ra, rb, rd, re;
+    if (layer === S.tile || layer === S.seam) {
+      const apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      const long = Math.max(apart(a, b), apart(d, e));
+      const [left, right] = [apart(a, e), apart(b, d)];
+      planes.slope(e, d, a, b, seedOf);
+      ra = [0, left, left, seedOf];
+      rb = [long, right, right, seedOf];
+      rd = [long, 0, right, seedOf];
+      re = [0, 0, left, seedOf];
+    }
+    tri(a, b, d, colour, layer, [0, v, u, v, u, 0], ra && [ra, rb, rd]);
+    tri(a, d, e, colour, layer, [0, v, u, 0, 0, 0], ra && [ra, rd, re]);
   };
   const wallCol = new Color();
   const roofCol = new Color();
   for (const b of buildings) {
     base = b.y0;
+    seedOf = roofSeed(b);
     if (site === 'glocknerhof' && b.kind === 'hotel' && drawHotel(b, quad, tri, details)) continue;
     if (/^(chalet|station)$/.test(b.kind) && drawChalet(b, quad, tri, rnd)) continue;
     const span = Math.max(b.x1 - b.x0, b.z1 - b.z0);
@@ -109,10 +126,11 @@ export function buildingsMesh(buildings, site = LOCATION.id, details) {
       gableEnd(cc, d, r1);
       gableEnd(e, a, r2);
     } else {
+      planes.flat(p, top, seedOf);
       const contour = p.map(([x, z]) => new Vector2(x, z));
       for (const [i, j, k] of ShapeUtils.triangulateShape(contour, [])) {
         tri([p[i][0], top, p[i][1]], [p[j][0], top, p[j][1]], [p[k][0], top, p[k][1]], roofCol, roof,
-          [i, j, k].flatMap(n => [p[n][0] / 6, p[n][1] / 6]));
+          [i, j, k].flatMap(n => [p[n][0] / 6, p[n][1] / 6]), [i, j, k].map(n => [p[n][0], p[n][1], -1, seedOf]));
       }
     }
   }
@@ -121,8 +139,10 @@ export function buildingsMesh(buildings, site = LOCATION.id, details) {
   g.setAttribute('color', new Float32BufferAttribute(col, 3));
   g.setAttribute('bay', new Float32BufferAttribute(bay, 3));
   g.setAttribute('rise', new Float32BufferAttribute(rise, 1));
+  g.setAttribute('roofAt', new Float32BufferAttribute(roofAt, 4));
   g.computeVertexNormals();
   const m = new Mesh(g, new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
+  m.userData.roofs = planes;
   addFacades(m.material);
   m.castShadow = true;
   m.receiveShadow = true;

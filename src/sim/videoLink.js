@@ -19,21 +19,24 @@ const WAVELENGTH = 0.0517; // m at 5.8 GHz
  * noise: what the receiver hears with no signal (dBm). clear / lost: signal to
  * noise (dB) for a perfect picture, and for none. fade: how much of the
  * fading gets through (more antennas and wideband digital smooth it). nullDb:
- * the least the antennas give along their axis.
+ * the least the antennas give along their axis. gain: what the goggles add
+ * (dB): their directional antennas, picking the best of several, and with
+ * digital, combining them. through: how much of what's in the way still tells
+ * (wideband digital makes use of what comes round and through).
  */
 export const VIDEO_SYSTEMS = {
   clear: { name: 'Perfect picture (no radio effects)' },
-  // Static from the first few hundred metres, but never delayed or frozen.
-  analog: { name: 'Analog', noise: -95, clear: 26, lost: 0, fade: 0.8, nullDb: -14 },
+  // Static from half a kilometre or so, but never delayed or frozen.
+  analog: { name: 'Analog', noise: -95, gain: 7, through: 0.8, clear: 26, lost: 0, fade: 0.65, nullDb: -9 },
   // Goes soft and blocky as the bit rate drops, then freezes.
   // (codec: compressed video, which sticks when packets are lost; `resync`:
   // how long a whole new picture takes to come, s.)
-  dji: { name: 'DJI digital', codec: true, resync: 0.35, noise: -100, clear: 14, lost: 2.5, fade: 0.35, nullDb: -9 },
+  dji: { name: 'DJI digital', codec: true, resync: 0.35, noise: -100, gain: 12, through: 0.55, clear: 14, lost: 1.5, fade: 0.3, nullDb: -6 },
   // Much like DJI, but a bit softer, a bit shorter-ranged, and it smears and
   // stutters for a good while before it freezes.
-  walksnail: { name: 'Walksnail Avatar', codec: true, resync: 0.2, noise: -98, clear: 17, lost: 2, fade: 0.45, nullDb: -9 },
+  walksnail: { name: 'Walksnail Avatar', codec: true, resync: 0.2, noise: -98, gain: 12, through: 0.58, clear: 17, lost: 1, fade: 0.38, nullDb: -6 },
   // Breaks up into coloured pixels, as gradually as analog, then drops out.
-  hdzero: { name: 'HDZero digital', noise: -95, clear: 16, lost: 0.5, fade: 0.6, nullDb: -10 },
+  hdzero: { name: 'HDZero digital', noise: -95, gain: 12, through: 0.65, clear: 16, lost: 0, fade: 0.5, nullDb: -7 },
 };
 export const videoSystem = (key) => VIDEO_SYSTEMS[key] ?? VIDEO_SYSTEMS.analog;
 
@@ -118,9 +121,9 @@ export function obstruction(a, b, obstacles) {
         out.walls += wallLoss(a, b, len, s);
       }
     }
-    // Most of a decibel a metre at first; behind a whole wood, what comes
+    // Over half a decibel a metre at first; behind a whole wood, what comes
     // through the gaps, round and over the top.
-    out.trees = 20 * (1 - Math.exp((-0.8 * out.trees) / 20));
+    out.trees = 20 * (1 - Math.exp((-0.6 * out.trees) / 20));
     out.walls = Math.min(38, out.walls);
   }
   out.total = Math.min(50, out.ground + out.trees + out.walls);
@@ -171,12 +174,13 @@ export class VideoLink {
     const h1 = overGround(from), h2 = overGround(to);
     // Low and far, the ground's reflection cancels most of it.
     const low = Math.max(0, db((d * WAVELENGTH) / (4 * Math.PI * h1 * h2)));
-    this.mean = dBm(power) - sys.noise
+    const blocked = sys.through * this.block.total;
+    this.mean = dBm(power) - sys.noise + sys.gain
       + antennaGain((dx * up.x + dy * up.y + dz * up.z) / d, sys.nullDb) + antennaGain(dy / d, sys.nullDb)
-      - db((4 * Math.PI * d) / WAVELENGTH) - low - this.block.total;
+      - db((4 * Math.PI * d) / WAVELENGTH) - low - blocked;
 
     // Fading: a steady part, and reflections that shift as it moves.
-    const scatter = clamp01(0.12 + this.block.total / 25 + 0.35 * Math.exp(-h1 / 4));
+    const scatter = clamp01(0.12 + blocked / 25 + 0.35 * Math.exp(-h1 / 4));
     const k = dt > 0 ? 1 - Math.exp(-dt / (0.07 + 0.5 / (1 + speed))) : 0;
     const kick = Math.sqrt(k * (2 - k) / 2);
     for (let i = 0; i < 2; i++) {

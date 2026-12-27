@@ -5,6 +5,7 @@ import { updateGrassWind } from './grassWind.js';
 import { bakeContacts } from './contacts.js';
 import { addTurfRelief } from './relief.js';
 import { Meadow } from './meadow.js';
+import { AlpineScatter } from './alpine.js';
 import { Woodland } from './woodland.js';
 import { addBark } from './bark.js';
 import { setScanDetail } from './scans.js';
@@ -17,6 +18,7 @@ import {
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { heightAt, gridHeight, gridCoordinate, TERRAIN_SIZE, TERRAIN_SEGMENTS, RUNWAY, PILOT_PAD } from '../sim/terrain.js';
 import { BuildingDetails } from './buildingDetails.js';
+import { RoofPlanes, RoofSnow } from './roofSnow.js';
 import { buildingsMesh } from './buildings.js';
 import { clubAngle, LOCATION } from '../sim/location.js';
 import { sunPosition, moonPosition, solarHours } from './sun.js';
@@ -959,13 +961,16 @@ export class World {
     const tex = grassTexture();
     tex.repeat.set(size / 6, size / 6);
     // Matte (no plastic sheen).
-    const mat = addSnowCover(addCloudShadows(addTurfRelief(addGroundDetail(new MeshLambertMaterial({ map: tex, vertexColors: true })))), { sparkle: true });
+    const mat = addSnowCover(addCloudShadows(addTurfRelief(addGroundDetail(new MeshLambertMaterial({ map: tex, vertexColors: true }), { alpine: true }))), { sparkle: true });
     if (LOCATION.data?.ski) {
       slopeSurface(mat, LOCATION.data.ski, LOCATION.data.size / 2, this.quality === QUALITY.low ? 1 : this.quality === QUALITY.medium ? 2 : 4);
       this.liftTime = 0;
       this.ski = skiArea(LOCATION.data.ski, this.obstacles.lifts);
       this.scene.add(this.ski);
       this.builtScenery.push(this.ski);
+      this.alpine = new AlpineScatter(this.quality === QUALITY.low ? 45 : this.quality === QUALITY.medium ? 80 : 120, this.obstacles.buildings);
+      this.scene.add(this.alpine.group);
+      this.builtScenery.push(this.alpine.group);
     }
     const ground = new Mesh(geo, addLandingShadows(mat));
     ground.receiveShadow = true;
@@ -1180,12 +1185,15 @@ export class World {
       }
     }
     this.buildingDetails = null;
+    this.roofSnow = null;
     if (ob.buildings.length) {
       this.buildingDetails = new BuildingDetails(this.quality);
       const houses = buildingsMesh(ob.buildings, LOCATION.id, this.buildingDetails);
-      addSnowCover(addCloudShadows(houses.material));
+      addSnowCover(addCloudShadows(houses.material), { roofs: true });
+      snowUniforms.uRoofDepth.value = LOCATION.data?.ski ? 2.4 : 1; // (a mountain winter's)
+      this.roofSnow = new RoofSnow(houses.userData.roofs, this.quality);
       houses.userData.kind = 'building';
-      this.scene.add(houses, this.buildingDetails.mesh);
+      this.scene.add(houses, this.buildingDetails.mesh, this.roofSnow.group);
     }
     for (const f of ob.fences) {
       const o = siteFence(f);
@@ -1208,6 +1216,7 @@ export class World {
   /** Redraw the site's trees, buildings and fences after the obstacles were reloaded with edits. */
   rebuildSite() {
     this.buildingDetails?.dispose();
+    this.roofSnow?.dispose();
     for (const o of this.siteObjects) {
       this.scene.remove(o);
       this.builtScenery.splice(this.builtScenery.indexOf(o), 1);
@@ -1581,10 +1590,15 @@ export class World {
     if (!this.googleMode) {
       this.woodland.update(camPos);
       this.meadow?.update(camPos, camera);
+      this.alpine?.update(camPos);
     }
     // Focal length relative to a 45° vertical field of view.
     const zoom = camera?.isPerspectiveCamera ? camera.projectionMatrix.elements[5] * Math.tan(Math.PI / 8) : 1;
-    if (!this.googleMode) this.buildingDetails?.update(camPos, zoom);
+    if (!this.googleMode) {
+      this.buildingDetails?.update(camPos, zoom);
+      this.roofSnow?.update(camPos, zoom);
+      this.hutSnow?.update(camPos, zoom);
+    }
     this.lodAt = { x: camPos.x, z: camPos.z, y: camPos.y, zoom };
     for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom)) this.#syncTwigs(lod);
   }
@@ -1647,6 +1661,10 @@ export class World {
       shadowy(o);
       this.club.add(o);
     }
+    const huts = new RoofPlanes();
+    for (const o of clubThings) huts.object(o);
+    this.hutSnow = huts.slopes.length ? new RoofSnow(huts, this.quality) : null;
+    if (this.hutSnow) this.scene.add(this.hutSnow.group);
     for (const o of ob.tents.map(t => t.marquee ? fieldMarquee(t) : pyramidTent(t))) {
       shadowy(o);
       o.userData.kind = 'tent';

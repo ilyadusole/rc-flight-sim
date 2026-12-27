@@ -237,9 +237,10 @@ export function addFacades(material) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.facadeTiles = { value: facadeTiles() };
     shader.uniforms.scans = scanUniform();
-    shader.vertexShader = 'attribute vec3 bay; attribute float rise; varying vec3 vBay, vFabric;\n' +
+    shader.vertexShader = 'attribute vec3 bay; attribute float rise; attribute vec4 roofAt; varying vec3 vBay, vFabric; varying vec4 vRoofAt;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vBay = bay;
+        vRoofAt = roofAt; // (its snow: roofSnow.js)
         vFabric = vec3(position.x, rise, position.z);`);
     shader.fragmentShader = 'uniform highp sampler2DArray facadeTiles; varying vec3 vBay, vFabric;\n' +
       `const vec3 SCANS_ON[${names.length}] = vec3[](${scanTable.join(', ')});\n` +

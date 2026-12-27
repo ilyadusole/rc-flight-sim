@@ -244,6 +244,8 @@ const GLOCKNERHOF = {
     ],
     // The tall safety net between the pits and the flight line.
     fences: [{ from: [-7.9, -28], to: [1.8, 22], height: 5, kind: 'net' }],
+    // Mountain meadows on the slopes above the valley (src/world/alpine.js).
+    alpine: { from: 45 },
     // Clear mountain air: the peaks 5 km off stand out, not lost in haze.
     haze: 0.5,
     // The snow line through the year, south side of the eastern Alps:
@@ -281,6 +283,8 @@ const REITERALM = {
     windsock: { x: -8, z: -19, height: 5 },
     // A mountain wood: spruce, with larches (gold in October, bare in winter).
     coniferMix: [['spruce', 91], ['larch', 9]],
+    // Mountain meadow from here up (m above the field; src/world/alpine.js).
+    alpine: { from: -2000 },
     haze: .17,
     // The snow line through the year (as at the Glocknerhof), north side of
     // the Niedere Tauern: the field (1360 m) is white from about late

@@ -114,7 +114,13 @@ export function fieldCabin({ x, z, w, d, wall, ridge }) {
       for (let k = -3; k <= 3; k++) detail(k*.17, 1.12+.04*(k%2), .24, .18, .15, .2, k%2 ? 0xb72631 : 0x46692e);
     }
   }
-  return mesh(x, 0, z);
+  const cabin = mesh(x, 0, z);
+  // (Its roof's corners, for the snow on it: roofSnow.js.)
+  const low = wall - .52 * (ridge-wall) / (d/2);
+  const over = end + .48;
+  cabin.userData.roofs = [-1, 1].map((s) =>
+    [[-over, ridge, 0], [over, ridge, 0], [-over, low, s*(d/2 + .52)], [over, low, s*(d/2 + .52)]]);
+  return cabin;
 }
 
 // The marquee is one steep sweep of fabric to the ground. Green wedges

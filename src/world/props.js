@@ -91,6 +91,11 @@ export function clubhouse(hut) {
     const r = box(w + 0.8, 0.08, len, roofMat, 0, (wall + ridge) / 2 + 0.06, (s * hd) / 2 + s * 0.12);
     r.rotation.x = s * slope;
     g.add(r);
+    // (Its top corners, for the snow on it: roofSnow.js.)
+    r.updateMatrix();
+    const top = (x, z) => new Vector3(x, 0.04, z).applyMatrix4(r.matrix).toArray();
+    const hw = (w + 0.8) / 2;
+    (g.userData.roofs ??= []).push([top(-hw, -s * len / 2), top(hw, -s * len / 2), top(-hw, s * len / 2), top(hw, s * len / 2)]);
   }
   // Front (field side, -z): door and two windows.
   const front = -hd - 0.02;

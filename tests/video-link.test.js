@@ -24,7 +24,7 @@ const fly = (system, from, o = {}) => {
 describe('the FPV video link', () => {
   it('is clean near you, and gets worse with range, for every system', () => {
     for (const system of ['analog', 'dji', 'walksnail', 'hdzero']) {
-      const [near, mid, far] = [60, 1500, 6000].map((d) => fly(system, at(d, Math.min(60, d / 4), 0)));
+      const [near, mid, far] = [60, 4000, 40000].map((d) => fly(system, at(d, Math.min(120, d / 4), 0)));
       expect(near.q, system).toBeGreaterThan(0.95);
       expect(near.frozen, system).toBe(0);
       expect(mid.q, system).toBeLessThan(near.q);
@@ -32,14 +32,31 @@ describe('the FPV video link', () => {
     }
   });
 
+  it('digital is clean to several hundred metres on 25 mW, analog nearly as far', () => {
+    for (const system of ['dji', 'walksnail', 'hdzero']) {
+      const s = fly(system, at(600, 30, 0));
+      expect(s.q, system).toBeGreaterThan(0.95);
+      expect(s.frozen, system).toBe(0);
+    }
+    expect(fly('analog', at(400, 30, 0)).q).toBeGreaterThan(0.7);
+    // ... and a tree or two in the way doesn't end it.
+    const link = new VideoLink(seeded());
+    link.block = { total: 15 };
+    link.blockAge = -1e9;
+    let frozen = 0;
+    for (let i = 0; i < 300; i++) frozen += link.update(1 / 60, { system: 'dji', power: 25, from: at(400, 20, 0), up: { x: 0, y: 1, z: 0 }, speed: 12, to: eye }).frozen;
+    expect(frozen / 300).toBeLessThan(0.05);
+  });
+
   it('reaches furthest with DJI, and further with more power', () => {
-    const p = at(1000, 80, 0);
+    const p = at(2500, 90, 0);
     expect(fly('dji', p).q).toBeGreaterThan(fly('hdzero', p).q);
-    expect(fly('analog', p, { power: 600 }).q).toBeGreaterThan(fly('analog', p).q + 0.2);
+    const q = at(1200, 80, 0);
+    expect(fly('analog', q, { power: 600 }).q).toBeGreaterThan(fly('analog', q).q + 0.2);
   });
 
   it('never freezes on analog; DJI freezes, then says there is no signal', () => {
-    const p = at(6000, 60, 0);
+    const p = at(40000, 60, 0);
     expect(fly('analog', p).frozen).toBe(0);
     const dji = fly('dji', p);
     expect(dji.frozen).toBeGreaterThan(0.8);
@@ -52,10 +69,10 @@ describe('the FPV video link', () => {
   });
 
   it('Walksnail sits between DJI and HDZero, shows trouble first, then freezes', () => {
-    const p = at(1000, 80, 0);
+    const p = at(2500, 90, 0);
     expect(fly('walksnail', p).q).toBeLessThan(fly('dji', p).q);
     expect(fly('walksnail', p).q).toBeGreaterThan(fly('hdzero', p).q);
-    const gone = fly('walksnail', at(6000, 60, 0));
+    const gone = fly('walksnail', at(40000, 60, 0));
     expect(gone.frozen).toBeGreaterThan(0.8);
     expect(gone.none).toBeLessThan(gone.frozen);
     // Its picture is already sticking while DJI's is only soft.
@@ -69,7 +86,7 @@ describe('the FPV video link', () => {
   it('is weak along the antenna: a steep bank with the wingtips upright', () => {
     expect(antennaGain(0, -14)).toBeCloseTo(2);
     expect(antennaGain(1, -14)).toBe(-14);
-    const p = at(400, 60, 12);
+    const p = at(900, 60, 12);
     expect(fly('analog', p, { up: { x: 1, y: 0, z: 0 } }).q).toBeLessThan(fly('analog', p).q - 0.2);
   });
 
