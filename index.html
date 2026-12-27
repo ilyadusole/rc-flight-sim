@@ -8,7 +8,7 @@
     <!-- Opened from the home screen: the whole screen, under the status bar too. -->
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="RC Sim" />
-    <meta name="theme-color" content="#14181c" />
+    <meta name="theme-color" content="#05182b" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
@@ -28,48 +28,95 @@
     <div id="editor"></div>
     <div id="panel"></div>
     <div id="splash">
-      <div class="card">
-        <h1>RC Flight Sim</h1>
-        <button id="splash-turn">⟳ Turn the screen sideways</button>
-        <div class="cols">
-        <div class="col plane">
-        <p class="sub">Choose your aircraft</p>
-        <select id="splash-aircraft"></select>
-        <canvas id="splash-preview" aria-label="The selected aircraft, turning"></canvas>
-        <p id="splash-summary" class="summary"></p>
+      <header class="splash-top">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17.5 30 3 19.5 29 14 19.5Z" /></svg>
+          <div class="brand-text">
+            <h1>RC Flight Sim</h1>
+            <p class="brand-sub">Radio-control flying from the flight line or through FPV</p>
+          </div>
         </div>
-        <div class="col keys">
-        <p class="keys-only">Plug in your transmitter (USB joystick mode) or fly with the keyboard.</p>
-        <p class="touch-only">Fly with the on-screen sticks (Mode 2: throttle and rudder left, elevator and ailerons right). <span class="upright">Turn your phone sideways for the best view.</span></p>
-        <table class="keys-only">
-          <tr><td>Arrows</td><td>Aileron / elevator</td></tr>
-          <tr><td>A / D</td><td>Rudder</td></tr>
-          <tr><td>W / S</td><td>Throttle up / down</td></tr>
-          <tr><td>C</td><td>Camera: line of sight → FPV → chase</td></tr>
-          <tr><td>V</td><td>Watch the AI flyers in turn, then your plane</td></tr>
-          <tr><td>Q</td><td>Flaps, on the Super Cub: up → half → full</td></tr>
-          <tr><td>G</td><td>Flight assist: manual → AS3X → SAFE</td></tr>
-          <tr><td>R</td><td>Reset</td></tr>
-          <tr><td>X</td><td>Save start position</td></tr>
-          <tr><td>F</td><td>Full screen</td></tr>
-          <tr><td>Enter / T</td><td>Chat (multiplayer)</td></tr>
-          <tr><td>Esc</td><td>Menu &amp; transmitter setup</td></tr>
-        </table>
+        <button type="button" id="splash-turn" class="ghost-btn">⟳ Turn the screen sideways</button>
+      </header>
+      <main class="splash-main">
+        <aside class="pick-col pick-aircraft" aria-label="Aircraft">
+          <div class="col-head">
+            <h2 class="col-title">Aircraft</h2>
+            <span class="col-count" id="aircraft-count"></span>
+          </div>
+          <div class="pick-list" id="splash-aircraft" role="listbox" aria-label="Choose an aircraft"></div>
+        </aside>
+        <section class="stage" aria-label="Selected aircraft">
+          <div class="stage-view">
+            <canvas id="splash-preview" aria-label="The selected aircraft, turning"></canvas>
+            <div class="stage-title">
+              <span class="chip" id="splash-kind"></span>
+              <h2 id="splash-name"></h2>
+            </div>
+          </div>
+          <p id="splash-summary" class="summary"></p>
+          <dl id="splash-specs" class="specs"></dl>
+        </section>
+        <aside class="pick-col pick-field" aria-label="Flying field and challenge">
+          <div class="col-head">
+            <h2 class="col-title">Flying field</h2>
+          </div>
+          <div class="pick-list" id="splash-field" role="listbox" aria-label="Choose a flying field"></div>
+          <div class="field-options">
+            <label class="opt"><span class="opt-label">Launch site</span><select id="splash-launch" aria-label="Launch site"></select></label>
+            <label class="opt"><span class="opt-label">Challenge</span><select id="splash-challenge"></select></label>
+            <label class="opt" id="splash-level-row"><span class="opt-label">Difficulty</span><select id="splash-level" aria-label="Difficulty"></select></label>
+          </div>
+        </aside>
+      </main>
+      <footer class="splash-bottom">
+        <div class="bottom-tools">
+          <button type="button" id="controls-toggle" class="ghost-btn" aria-expanded="false" aria-controls="controls-sheet">Controls</button>
+          <label class="quality-pick"><span>Graphics</span><select id="splash-graphics"></select></label>
         </div>
-        <div class="col settings">
-        <p class="sub">Flying field</p>
-        <select id="splash-field"></select>
-        <label class="sub" for="splash-launch">Launch site</label>
-        <select id="splash-launch"></select>
-        <p class="sub">Challenge</p>
-        <select id="splash-challenge"></select>
-        <select id="splash-level" aria-label="Difficulty"></select>
-        <p class="sub">Graphics</p>
-        <select id="splash-graphics"></select>
-        <button id="start">Fly</button>
+        <p id="splash-status" class="splash-status" role="status">Loading…</p>
+        <button type="button" id="start" disabled>Fly</button>
+        <div id="splash-loadbar" class="load-bar" hidden><div></div></div>
+      </footer>
+      <section id="controls-sheet" class="controls-sheet" hidden>
+        <div class="controls-card" role="dialog" aria-modal="true" aria-label="Controls">
+          <div class="controls-head">
+            <h2>Controls</h2>
+            <button type="button" id="controls-close" class="ghost-btn">Close</button>
+          </div>
+          <div class="controls-cols">
+            <div class="keys-only">
+              <table>
+                <tr><td>Arrows</td><td>Aileron / elevator</td></tr>
+                <tr><td>A / D</td><td>Rudder</td></tr>
+                <tr><td>W / S</td><td>Throttle up / down</td></tr>
+                <tr><td>C</td><td>Camera: line of sight, FPV, chase</td></tr>
+                <tr><td>V</td><td>Watch the AI flyers in turn, then your plane</td></tr>
+                <tr><td>Q</td><td>Flaps, on the Super Cub: up, half, full</td></tr>
+                <tr><td>G</td><td>Flight assist: manual, AS3X, SAFE</td></tr>
+                <tr><td>R</td><td>Reset aircraft</td></tr>
+                <tr><td>X</td><td>Save the start position</td></tr>
+                <tr><td>F</td><td>Full screen</td></tr>
+                <tr><td>P</td><td>Pause</td></tr>
+                <tr><td>H</td><td>Show or hide the HUD</td></tr>
+                <tr><td>U</td><td>Wind arrows on / off</td></tr>
+                <tr><td>B</td><td>Smoke trail on / off</td></tr>
+                <tr><td>M</td><td>Mute sound</td></tr>
+                <tr><td>E</td><td>Scenery editor</td></tr>
+                <tr><td>O</td><td>Google scenery on / off (when a key is set)</td></tr>
+                <tr><td>Enter / T</td><td>Chat (multiplayer)</td></tr>
+                <tr><td>Esc</td><td>Menu and transmitter setup</td></tr>
+              </table>
+            </div>
+            <div class="controls-notes">
+              <p class="keys-only controls-note">Plug in your transmitter (USB joystick mode) or fly with the keyboard. The menu (Esc) holds transmitter setup, tuning, weather and views.</p>
+              <p class="touch-only controls-note">Fly with the on-screen sticks (Mode 2: throttle and rudder left, elevator and ailerons right). <span class="upright">Turn your phone sideways for the best view.</span></p>
+              <p class="touch-only controls-note">Hand-launched models (F-22, EasyStar) need 60–70% throttle or more to throw.</p>
+              <p class="touch-only controls-note">The menu button (☰) holds transmitter setup, tuning, weather and views.</p>
+            </div>
+          </div>
         </div>
-        </div>
-      </div>
+      </section>
     </div>
     <script type="module" src="./src/boot.js"></script>
   </body>

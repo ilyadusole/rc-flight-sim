@@ -1006,3 +1006,19 @@ Players who join the same room code see each other's aeroplanes (menu → Multip
 - Hosting: Cloudflare Workers Builds deploys the relay from this repository on every push to main, using `wrangler.toml` at the repo root (no build command; deploy command `npx wrangler deploy`).
 - Local relay: `cd server && npm install && npm start` (or `npx wrangler dev`), then set Server to `ws://127.0.0.1:8787` in the Multiplayer menu.
 - No server is built into the game: enter the relay's address under *Menu → Multiplayer → Advanced → Server* (e.g. your Worker's `wss://….workers.dev` address). Invite links carry it (`&server=`), so the people you invite don't have to.
+
+## Knowledge graph (Graphify)
+
+The repository map made by [Graphify](https://github.com/Graphify-Labs/graphify) is
+committed in `graphify-out/`: `graph.json` (the graph), `graph.html` (open it in a
+browser) and `GRAPH_REPORT.md` (summary).
+
+To rebuild it after code changes:
+
+```bash
+pip install graphifyy        # once; Python 3.10 or newer
+graphify update .            # rewrites graphify-out/, no API key needed
+```
+
+`graphify update` reads code only. Binary models (`.glb`) and `wrangler.toml`
+are not in the graph.

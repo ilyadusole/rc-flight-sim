@@ -1,23 +1,20 @@
 name: Deploy to GitHub Pages
 
-# One Pages site holds both channels:
-#   /      <- main (live)
-#   /dev/  <- the development branch
-# A push to either branch rebuilds and republishes both, so neither disappears.
+# The fork publishes the live site from dev:
+#   /  <- dev
 #
 # Pages identifies each deployment by the triggering commit SHA and ignores a
-# second deployment of a SHA it has already deployed. So release to main with a
-# merge commit (git merge --no-ff), not a fast-forward to a commit the dev
-# branch already deployed, or the live site keeps the older build.
+# second deployment of a SHA it has already deployed. So release to dev with a
+# merge commit (git merge --no-ff), not a fast-forward to a commit that was
+# already deployed, or the live site keeps the older build.
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   workflow_dispatch:
 
 env:
-  LIVE_BRANCH: main
-  DEV_BRANCH: dev
+  LIVE_BRANCH: dev
 
 permissions:
   contents: read
@@ -36,39 +33,20 @@ jobs:
         with:
           ref: ${{ env.LIVE_BRANCH }}
           path: live
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.DEV_BRANCH }}
-          path: dev
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: '*/package-lock.json'
 
-      - name: Build live (main)
+      - name: Build live (dev)
         working-directory: live
-        run: npm ci && npm test && npm run build
-
-      # A broken dev branch must never block the live site.
-      - name: Build dev
-        id: dev
-        continue-on-error: true
-        working-directory: dev
-        env:
-          VITE_CHANNEL: dev
         run: npm ci && npm test && npm run build
 
       - name: Assemble site
         run: |
           mkdir -p site
           cp -r live/dist/. site/
-          if [ "${{ steps.dev.outcome }}" = "success" ]; then
-            mkdir -p site/dev
-            cp -r dev/dist/. site/dev/
-          else
-            echo "::warning::Dev build failed; publishing the live site only."
-          fi
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

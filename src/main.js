@@ -39,9 +39,10 @@ import { clockHours, dayOfYear } from './world/sun.js';
 import { cloudTypeFor } from './world/clouds.js';
 import { OSD } from './ui/osd.js';
 import { Panel } from './ui/panel.js';
+import { Splash } from './ui/splash.js';
 import { cloudSettingKey, loadSettings, saveSettings } from './ui/settings.js';
 import { EngineSound } from './audio/engine.js';
-import { LOCATION, listedLocations, clubAngle, clubToWorld, pilotSpot } from './sim/location.js';
+import { LOCATION, clubAngle, clubToWorld, pilotSpot } from './sim/location.js';
 import { FramePacer } from './view/pacer.js';
 import { QUALITY, qualityPreset, viewDistance } from './world/quality.js';
 import { tunedDef, loadTuning } from './sim/tuning.js';
@@ -370,6 +371,7 @@ const bodyUp = new Vector3();
 // flying behind an open menu.
 const pausedBy = new Set();
 let paused = false;
+let splashOpen = true; // start screen still up: no HUD behind it
 function pauseFor(why, on) {
   if (on) pausedBy.add(why);
   else pausedBy.delete(why);
@@ -1077,21 +1079,66 @@ input.onAction = (code) => {
 };
 
 document.getElementById('menu-btn').addEventListener('click', () => setMenu(!panel.visible));
-// Start screen: aircraft picker.
-const splashSelect = document.getElementById('splash-aircraft');
-const splashSummary = document.getElementById('splash-summary');
-for (const a of AIRCRAFT) splashSelect.append(new Option(a.name, a.id));
-splashSelect.addEventListener('change', (e) => selectAircraft(e.target.value));
+// Start screen (src/ui/splash.js): aircraft, field, challenge and graphics
+// pickers, the turning preview, the controls sheet and Fly.
+const preview = new AircraftPreview(document.getElementById('splash-preview'));
+const splash = new Splash({
+  onAircraft: (id) => selectAircraft(id),
+  onField: (id) => changeField(id),
+  onLaunch: (value) => changeLaunch(value === 'water' ? settings.launchSite : value),
+  onChallenge: (value) => {
+    settings.challenge = value;
+    saveSettings(settings);
+    challenges.setMode(settings.challenge, false);
+    challenges.restart();
+    resetAircraft();
+    syncUrl();
+  },
+  onLevel: (value) => {
+    settings.challengeLevel = value;
+    saveSettings(settings);
+    challenges.setLevel(settings.challengeLevel, settings.balloonMinutes);
+    challenges.restart();
+    resetAircraft();
+    syncUrl();
+  },
+  onGraphics: (value) => {
+    settings.graphics = value;
+    reloadKeepingRoom();
+  },
+  onTurn: () => enterFullscreen(),
+  onStart: () => {
+    // Phones and tablets: the whole screen (src/ui/fullscreen.js). Asked for
+    // here, as the browser only allows it in answer to a tap.
+    if (TOUCH_DEVICE && settings.fullscreen !== false) {
+      if (canFullscreen()) enterFullscreen();
+      else if (isIPhone() && !localStorage.getItem('rcsim.homeScreenTip')) {
+        // iPhone Safari has no full screen for pages: the home screen does it.
+        setTimeout(() => toast('For full screen on iPhone: tap Share, then Add to Home Screen, and open it from there.', 9000), 1500);
+        try {
+          localStorage.setItem('rcsim.homeScreenTip', '1');
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    splashOpen = false;
+    document.getElementById('splash').remove();
+    splash.dispose();
+    preview.dispose();
+    sound.start();
+    pauseFor('start', false);
+    if (inviteRoom) mpConnect();
+  },
+});
 // Upright on a phone: turn it now, not only on Fly (src/ui/fullscreen.js:
 // browsers only turn the screen when it's full screen, from a tap).
-const splashTurn = document.getElementById('splash-turn');
-splashTurn.classList.toggle('can', TOUCH_DEVICE && canFullscreen());
-splashTurn.addEventListener('click', enterFullscreen);
-const splashField = document.getElementById('splash-field');
-for (const l of listedLocations(LOCATION.id)) splashField.append(new Option(l.name, l.id));
-splashField.value = LOCATION.id;
-splashField.addEventListener('change', (e) => changeField(e.target.value));
-const splashLaunch = document.getElementById('splash-launch');
+splash.setTurnVisible(TOUCH_DEVICE && canFullscreen());
+splash.selectField(LOCATION.id);
+splash.setChallenge(MODES[settings.challenge] ? settings.challenge : 'none');
+splash.setLevel(LEVELS[settings.challengeLevel] ? settings.challengeLevel : 'normal');
+splash.setGraphics(settings.graphics);
+// Launch site: runway, another strip, in the air or a saved position.
 function changeLaunch(value) {
   if (value === 'saved' || value === 'air') {
     settings.startMode = value;
@@ -1109,50 +1156,11 @@ function updateLaunchPicker() {
   const options = water ? { water: 'Water launch' } : launchOptions(LOCATION.id);
   options.air = water ? 'In the air' : 'In the air (30 m)';
   if (savedSpot()) options.saved = 'Saved position';
-  splashLaunch.replaceChildren(...Object.entries(options).map(([id, label]) => new Option(label, id)));
-  splashLaunch.value = Object.hasOwn(options, settings.startMode) ? settings.startMode : water ? 'water' : settings.launchSite;
+  splash.setLaunch(options, Object.hasOwn(options, settings.startMode) ? settings.startMode : water ? 'water' : settings.launchSite);
 }
-splashLaunch.addEventListener('change', () => changeLaunch(splashLaunch.value === 'water' ? settings.launchSite : splashLaunch.value));
-const splashGraphics = document.getElementById('splash-graphics');
-for (const [k, q] of Object.entries(QUALITY)) splashGraphics.append(new Option(q.name, k));
-splashGraphics.value = settings.graphics;
-const splashChallenge = document.getElementById('splash-challenge');
-for (const [k, m] of Object.entries(MODES)) splashChallenge.append(new Option(m.title, k));
-splashChallenge.value = MODES[settings.challenge] ? settings.challenge : 'none';
-splashChallenge.addEventListener('change', (e) => {
-  settings.challenge = e.target.value;
-  saveSettings(settings);
-  challenges.setMode(settings.challenge, false);
-  challenges.restart();
-  resetAircraft();
-  syncUrl();
-});
-const splashLevel = document.getElementById('splash-level');
-for (const [k, t] of Object.entries(LEVELS)) splashLevel.append(new Option(t, k));
-splashLevel.value = LEVELS[settings.challengeLevel] ? settings.challengeLevel : 'normal';
-// (No difficulty for free flying.)
-const showLevel = () => (splashLevel.style.display = splashChallenge.value === 'none' ? 'none' : '');
-showLevel();
-splashChallenge.addEventListener('change', showLevel);
-splashLevel.addEventListener('change', (e) => {
-  settings.challengeLevel = e.target.value;
-  saveSettings(settings);
-  challenges.setLevel(settings.challengeLevel, settings.balloonMinutes);
-  challenges.restart();
-  resetAircraft();
-  syncUrl();
-});
-splashGraphics.addEventListener('change', (e) => {
-  settings.graphics = e.target.value;
-  reloadKeepingRoom();
-});
-// The selected aircraft turning slowly above its description.
-const preview = new AircraftPreview(document.getElementById('splash-preview'));
 function updateSplash() {
-  if (!splashSelect.isConnected) return;
+  splash.setAircraft(entry);
   updateLaunchPicker();
-  splashSelect.value = entry.id;
-  splashSummary.textContent = entry.summary;
   if (preview.shown !== entry.id) {
     preview.setAircraft(entry);
     preview.shown = entry.id;
@@ -1171,28 +1179,6 @@ onModelLoaded((id) => {
 });
 // The other aircraft's models after the start, while you choose or fly.
 setTimeout(() => loadModelFiles(), 1500);
-
-document.getElementById('start').addEventListener('click', () => {
-  // Phones and tablets: the whole screen (src/ui/fullscreen.js). Asked for
-  // here, as the browser only allows it in answer to a tap.
-  if (TOUCH_DEVICE && settings.fullscreen !== false) {
-    if (canFullscreen()) enterFullscreen();
-    else if (isIPhone() && !localStorage.getItem('rcsim.homeScreenTip')) {
-      // iPhone Safari has no full screen for pages: the home screen does it.
-      setTimeout(() => toast('For full screen on iPhone: tap Share, then Add to Home Screen, and open it from there.', 9000), 1500);
-      try {
-        localStorage.setItem('rcsim.homeScreenTip', '1');
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  document.getElementById('splash').remove();
-  preview.dispose();
-  sound.start();
-  pauseFor('start', false);
-  if (inviteRoom) mpConnect();
-});
 window.addEventListener('pointerdown', () => sound.start(), { once: true });
 
 function resize() {
@@ -1428,7 +1414,7 @@ function frame(now) {
   perf.mark('FPV picture', goggles);
   if (goggles) fpvVideo.draw(renderer, videoLink, dt);
   perf.mark('Readings');
-  if (editor.active || free.active) osd.clear();
+  if (editor.active || free.active || splashOpen) osd.clear();
   else osd.draw(rig.mode, aircraft, {
     stall,
     showLoads: settings.showLoads,

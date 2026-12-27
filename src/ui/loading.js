@@ -1,28 +1,22 @@
-// Start-up progress on the splash screen: which stage it's at, how far
+// Start-up progress on the start screen: which stage it's at, how far
 // through that stage (a percentage and a bar), set by boot.js and main.js.
-const status = document.querySelector('#splash .sub');
-let bar = null;
-let fill = null;
+const status = document.getElementById('splash-status');
+const bar = document.getElementById('splash-loadbar');
 
 /** Show `label` at `frac` (0-1) of the way through it; frac null: no bar. */
 export function setStage(label, frac = 0) {
   if (!status) return;
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.className = 'load-bar';
-    fill = document.createElement('div');
-    bar.append(fill);
-    status.after(bar);
-  }
   if (frac == null) {
     status.textContent = label;
-    bar.hidden = true;
+    if (bar) bar.hidden = true;
     return;
   }
   const pct = Math.round(Math.min(1, Math.max(0, frac)) * 100);
   status.textContent = `${label} ${pct}%`;
-  bar.hidden = false;
-  fill.style.width = `${pct}%`;
+  if (bar) {
+    bar.hidden = false;
+    bar.firstElementChild.style.width = `${pct}%`;
+  }
 }
 
 /** Let the screen show the latest progress before carrying on. */

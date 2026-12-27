@@ -26,16 +26,16 @@ export class AircraftPreview {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.canvas = canvas;
-    // Hidden (phones and tablets, small windows: see style.css): no renderer.
-    if (!canvas || getComputedStyle(canvas).display === 'none') return;
+    if (!canvas) return;
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
     try {
-      this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+      this.renderer = new WebGLRenderer({ canvas, antialias: !touch, alpha: true });
     } catch {
       canvas.remove(); // no WebGL to spare: no preview
       return;
     }
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, touch ? 1.5 : 2));
     this.scene = new Scene();
     this.scene.add(new HemisphereLight('#ffffff', '#6a7078', 2.0));
     const sun = new DirectionalLight('#ffffff', 2.2);

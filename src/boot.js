@@ -93,6 +93,6 @@ load()
     return nextFrame().then(() => import('./main.js'));
   })
   .then(() => {
-    setStage('Choose your aircraft', null);
+    setStage('Ready when you are', null);
     if (start) start.disabled = false;
   });
