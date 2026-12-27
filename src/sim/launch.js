@@ -10,7 +10,7 @@ export const launches = {
   },
   waterbeach: {
     cricket: { name: 'Cricket pitch' },
-    south: { name: 'South playing field', x: -10, z: 64, bearing: 90, mow: true },
+    south: { name: 'South playing field', x: -10, z: 52, bearing: 90, mow: true },
     avenue: { name: 'Tree avenue', x: 8, z: -87, bearing: 180, mow: true },
   },
   impington: {
