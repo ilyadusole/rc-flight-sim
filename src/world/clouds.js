@@ -124,6 +124,7 @@ export const planeShadowUniforms = {
   psSun: { value: new Vector3(0, 1, 0) },
   psDepth: { value: 0 },
   psOn: { value: 0 },
+  psDark: { value: 0 }, // how much of the light is the sun's (World.shadowDarkness)
 };
 
 const PLANE_DECLS = /* glsl */ `
@@ -135,6 +136,28 @@ uniform float psHalf;
 uniform vec3 psSun;
 uniform float psDepth;
 uniform float psOn;
+uniform float psDark;
+// How much of the sun it takes from p (0 to 1).
+float planeShade(vec3 p) {
+  if (psOn < 0.5) return 0.0;
+  vec3 d = p - psCam;
+  vec2 uv = vec2(dot(d, psRight), dot(d, psUp)) / (2.0 * psHalf) + 0.5;
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) return 0.0;
+  return texture2D(psMask, uv).r * smoothstep(-0.02, 0.03, psDepth - dot(p, psSun));
+}
+`;
+
+/**
+ * The aeroplane's shadow on water: p is the point, slope its ripples, which
+ * break up the shadow's edges. addCloudShadows takes the sun off what's in
+ * the water (silt) and on it (foam), but most of what you see is reflection:
+ * the sun's glint goes too (sunGlint), and the rest darkens a little
+ * (surfaceShade), so the shadow shows on dark water as well.
+ */
+export const WATER_SHADE_GLSL = /* glsl */ `
+          float underPlane = planeShade(p + vec3(slope.x, 0.0, slope.y) * 0.3);
+          float sunGlint = sunShade * (1.0 - underPlane);
+          float surfaceShade = 1.0 - 0.6 * underPlane * psDark;
 `;
 
 export class CloudLayer {
@@ -447,14 +470,7 @@ export function addCloudShadows(material) {
           #endif
           // The aeroplane's shadow: no direct sun where its silhouette falls,
           // beyond it from the sun.
-          if (psOn > 0.5) {
-            vec3 d = vCloudWorld - psCam;
-            vec2 uv = vec2(dot(d, psRight), dot(d, psUp)) / (2.0 * psHalf) + 0.5;
-            if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-              float beyond = psDepth - dot(vCloudWorld, psSun);
-              shade *= 1.0 - texture2D(psMask, uv).r * smoothstep(-0.02, 0.03, beyond);
-            }
-          }
+          shade *= 1.0 - planeShade(vCloudWorld);
           // The hills between here and the sun (hillShade.js).
           sunShade = shade * smoothstep(-1.0, 0.0, vHillSun);
         }

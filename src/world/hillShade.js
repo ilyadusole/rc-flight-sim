@@ -95,3 +95,13 @@ export function updateHillShade(towards) {
   }
   map.needsUpdate = true;
 }
+
+/** Can the sun (or moon) be seen from here, for hills? 0 behind them, 1 clear of them. */
+export function clearOfHills(x, y, z) {
+  if (!far) return 1;
+  const close = Math.max(Math.abs(x), Math.abs(z)) < NEAR * 0.45;
+  const size = close ? NEAR : TERRAIN_SIZE;
+  const cell = (v) => Math.min(N - 1, Math.max(0, Math.floor((v / size + 0.5) * N)));
+  const up = (y - (close ? nearShade : farShade)[cell(z) * N + cell(x)]) / (close ? 2 : 8);
+  return Math.min(1, Math.max(0, up + 1));
+}

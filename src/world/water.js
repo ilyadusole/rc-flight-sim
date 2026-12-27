@@ -15,7 +15,7 @@ import { LAKE, LAKE_GLSL, lakeExtent } from '../sim/lake.js';
 import { addTurfRelief } from './relief.js';
 import { heightAt, TERRAIN_SIZE } from '../sim/terrain.js';
 import { addGroundDetail } from './ground.js';
-import { addCloudShadows } from './clouds.js';
+import { addCloudShadows, WATER_SHADE_GLSL } from './clouds.js';
 import { addSnowCover } from './snow.js';
 import { LAYER } from './layers.js';
 
@@ -200,6 +200,9 @@ export function makeLake(groundTexture) {
           vec2 wake = floatSlope(xz, max(fw.x, fw.y));
           vec2 sl = ripple(xz, max(fw.x, fw.y)) + wake;
           vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
+          vec3 p = vWaterWorld;
+          vec2 slope = sl;
+          ${WATER_SHADE_GLSL}
           float cosv = max(dot(n, v), 0.02);
           // Fresnel (water, Schlick): ~2% looking straight down, all of it
           // at a grazing angle.
@@ -236,13 +239,14 @@ export function makeLake(groundTexture) {
           float a = 1.0 - (1.0 - fres) * (1.0 - murk);
           // (A soft edge where it meets the bank.)
           a *= smoothstep(0.0, 0.04, depth);
-          vec3 col = sky * fres + body * (1.0 - fres) * murk + uSunGlint * glint;
+          vec3 col = (sky * fres + body * (1.0 - fres) * murk) * surfaceShade + uSunGlint * glint * sunGlint;
           outgoingLight = col / max(a, 0.001);
           diffuseColor.a = a;
         }
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'lakeWater';
+  addCloudShadows(mat);
   const water = new Mesh(waterGeo, mat);
   water.position.set(LAKE.x, LAKE.level, LAKE.z);
   water.renderOrder = LAYER.water;

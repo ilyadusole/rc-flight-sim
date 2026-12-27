@@ -1386,12 +1386,13 @@ function frame(now) {
       rig.camera.updateProjectionMatrix();
     }
   }
-  glare.update(rig.camera, world, obstacles, dt, settings.sunGlare !== false && !editor?.active);
+  glare.update(rig.camera, world, obstacles, dt, settings.sunGlare !== false && !editor?.active, fpv);
   if (!goggles || !fpvVideo.stuck(videoLink)) {
     perf.mark('3D clouds', true);
     world.renderClouds(renderer, rig.camera); // (3D clouds on Medium and High)
     perf.mark('Drawing the view', true);
     renderer.render(world.scene, rig.camera);
+    glare.draw(renderer);
   }
   perf.mark('FPV picture', goggles);
   if (goggles) fpvVideo.draw(renderer, videoLink, dt);

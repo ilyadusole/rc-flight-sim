@@ -12,7 +12,7 @@ import { BANK, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
 import { heightAt } from '../sim/terrain.js';
 import { LOCATION } from '../sim/location.js';
 import { addGroundDetail } from './ground.js';
-import { addCloudShadows } from './clouds.js';
+import { addCloudShadows, WATER_SHADE_GLSL } from './clouds.js';
 import { addSnowCover } from './snow.js';
 import { FLOAT_GLSL } from '../view/floatRipples.js';
 import { waterUniforms } from './water.js';
@@ -274,15 +274,28 @@ function waterMaterial(still) {
           return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y,
                       du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx));
         }
+        // The same with no grid to it (gradient noise: value noise comes out
+        // as squares, however smoothed), about 0.5.
+        vec2 rvGrad(vec2 i) { float a = 6.2832 * rvHash(i); return vec2(cos(a), sin(a)); }
+        vec3 rvFlow(vec2 p) {
+          vec2 i = floor(p), f = p - i;
+          vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+          vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+          vec2 ga = rvGrad(i), gb = rvGrad(i + vec2(1.0, 0.0)), gc = rvGrad(i + vec2(0.0, 1.0)), gd = rvGrad(i + vec2(1.0, 1.0));
+          float a = dot(ga, f), b = dot(gb, f - vec2(1.0, 0.0)), c = dot(gc, f - vec2(0.0, 1.0)), d = dot(gd, f - vec2(1.0, 1.0));
+          return vec3(0.5 + 0.7 * (a + u.x * (b - a) + u.y * (c - a) + u.x * u.y * (a - b - c + d)),
+                      0.7 * (ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd)
+                      + du * (vec2(b - a, c - a) + u.yx * (a - b - c + d))));
+        }
         // The broken surface at q (m downstream, m across): (height 0-1, slope
         // down, slope across). Sizes too small for a pixel (pf m) are left out.
         vec3 rvSurface(vec2 q, float pf) {
           vec3 sum = vec3(0.0);
-          #define RIPPLE(lx, ly, amp, off) { vec3 n = rvNoise(vec2(q.x / (lx), q.y / (ly)) + (off)); float k = 1.0 - smoothstep(0.15 * (ly), 0.6 * (ly), pf); sum += vec3(n.x * (amp), n.y * (amp) / (lx), n.z * (amp) / (ly)) * k; }
-          RIPPLE(4.2, 2.6, 0.17, 3.1)
-          RIPPLE(1.5, 1.15, 0.085, 17.7)
-          RIPPLE(0.62, 0.5, 0.036, 41.3)
-          RIPPLE(0.24, 0.2, 0.011, 7.9)
+          #define RIPPLE(lx, ly, amp, off, turn) { const float c = cos(turn), s = sin(turn); vec2 e = vec2(c * q.x + s * q.y, c * q.y - s * q.x); vec3 n = rvFlow(vec2(e.x / (lx), e.y / (ly)) + (off)); vec2 g = n.yz * (amp) / vec2(lx, ly); float k = 1.0 - smoothstep(0.15 * (ly), 0.6 * (ly), pf); sum += vec3(n.x * (amp), c * g.x - s * g.y, s * g.x + c * g.y) * k; }
+          RIPPLE(4.2, 2.6, 0.17, 3.1, 0.35)
+          RIPPLE(1.5, 1.15, 0.085, 17.7, -0.6)
+          RIPPLE(0.62, 0.5, 0.036, 41.3, 1.1)
+          RIPPLE(0.24, 0.2, 0.011, 7.9, -0.25)
           return sum;
         }`)
       .replace('#include <opaque_fragment>', /* glsl */ `
@@ -300,7 +313,7 @@ function waterMaterial(still) {
           inside = 8.0; depth = 2.0; speed = 0.25;
           #endif
           // Livelier over shallow stretches, smooth between.
-          float riffle = smoothstep(0.35, 0.75, rvNoise(vec2(vSt.x / 46.0, vSt.y / 24.0)).x);
+          float riffle = smoothstep(0.35, 0.75, rvFlow(vec2(vSt.x / 46.0, vSt.y / 24.0)).x);
           const float LIFE = 5.0;
           float t = uWaterTime / LIFE;
           vec3 wave = vec3(0.0);
@@ -312,8 +325,15 @@ function waterMaterial(still) {
             float turn = floor(t + 0.5 * float(k)) + 0.5 * float(k);
             float w = 1.0 - abs(2.0 * ph - 1.0);
             vec2 q = vec2(vSt.x - speed * (ph - 0.5) * LIFE + turn * 37.3, vSt.y + turn * 11.9);
-            wave += rvSurface(q, pf) * w * w;
-            streak += rvNoise(vec2(q.x / 5.5, q.y / 0.7) + 60.0).x * rvNoise(q / 0.5 + 90.0).x * w * w;
+            vec3 broken = rvSurface(q, pf);
+            wave += broken * w * w;
+            #ifndef STILL
+            // Foam gathers in thin winding lines where the currents meet, a
+            // few here and there, drawn out downstream.
+            vec2 drawn = q + vec2(1.1, 0.9) * (rvFlow(q / 2.3 + 5.0).yz + 0.4 * rvFlow(q / 0.7 + 25.0).yz);
+            float line = 1.0 - abs(2.0 * rvFlow(vec2(drawn.x / 7.0, drawn.y / 1.5) + 60.0).x - 1.0);
+            streak += smoothstep(0.86, 0.99, line) * smoothstep(0.52, 0.72, rvFlow(vec2(q.x / 11.0, q.y / 4.0) + 90.0).x) * w * w;
+            #endif
             #ifndef STILL
             if (pf < 0.06) lace += (0.5 * rvNoise(q / 0.16 + 31.0).x + 0.32 * rvNoise(q / 0.062 + 7.0).x + 0.18 * rvNoise(q / 0.024).x) * w * w;
             #endif
@@ -322,7 +342,9 @@ function waterMaterial(still) {
           wave /= sqrt(total);
           streak /= total;
           lace /= total;
-          float rough = 0.8 + 0.9 * riffle;
+          // Boils: smooth slicks welling up among the ripples, carried along.
+          float boil = rvFlow(vec2(vSt.x - uWaterTime * 1.5, vSt.y * 1.3) / 6.5 + wave.yz * 0.6).x;
+          float rough = (0.8 + 0.9 * riffle) * mix(0.45, 1.25, smoothstep(0.32, 0.62, boil));
           #ifdef STILL
           // (Gusts ruffle patches of it; between them it's glassy.)
           rough = (0.06 + 0.5 * min(length(uWaterWind) / 9.0, 1.0)) * (0.35 + 0.9 * riffle);
@@ -335,6 +357,8 @@ function waterMaterial(still) {
           vec2 wake = floatSlope(vRiverWorld.xz, pf);
           slope += wake;
           vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+          vec3 p = vRiverWorld;
+          ${WATER_SHADE_GLSL}
           float cosv = max(dot(n, v), 0.02);
           // (Far off, the ripples too small to see still tilt it: less like
           // a mirror at a low angle than flat water.)
@@ -349,20 +373,20 @@ function waterMaterial(still) {
           sky = mix(uTreeLine, sky, smoothstep(tops - 0.1, tops + 0.1, r.y));
           vec3 body = outgoingLight * waveLight(wake, v);
           // Boils of siltier water, brighter crests; browner at the edge.
-          body *= 0.9 + 0.2 * rvNoise(vec2(vSt.x - uWaterTime * 1.2, vSt.y * 1.6) / 9.0).x + 0.5 * (wave.x - 0.15) * rough;
+          body *= 0.86 + 0.28 * boil + 0.5 * (wave.x - 0.15) * rough;
           body = mix(body * vec3(1.05, 0.95, 0.78), body, smoothstep(0.2, 2.5, inside));
           float murk = mix(1.0, 1.0 - exp(-depth * 2.6), vSt.w);
           float spec = max(dot(r, uSunDir), 0.0);
           float glint = pow(spec, 380.0) * 26.0 + pow(spec, 50.0) * 0.45;
           // Foam: torn streaks where it runs fast and shallow, a line along the bank.
-          float foam = smoothstep(0.44, 0.62, streak + 0.13 * riffle + 0.25 * (wave.x - 0.15)) * riffle * smoothstep(0.5, 3.0, inside) * 0.75;
-          foam = max(foam, 0.5 * smoothstep(0.32, 0.5, streak) * (1.0 - smoothstep(0.1, 0.8, abs(inside - 0.35))) * vSt.w);
+          float foam = streak * (0.25 + 0.75 * riffle) * smoothstep(0.5, 3.0, inside) * 0.7;
+          foam = max(foam, 0.5 * smoothstep(0.42, 0.62, rvFlow(vec2(vSt.x - uWaterTime * 0.5, vSt.y) / vec2(1.6, 0.5)).x) * (1.0 - smoothstep(0.1, 0.8, abs(inside - 0.35))) * vSt.w);
           foam *= 1.0 - 0.7 * smoothstep(0.1, 0.8, pf);
           // Close to, it's a lace of bubbles, not a sheet.
           foam *= mix(smoothstep(0.62, 0.8, lace + 0.24 * foam) * 1.1, 1.0, smoothstep(0.015, 0.06, pf));
           float a = 1.0 - (1.0 - fres) * (1.0 - murk);
           a *= smoothstep(-0.05, 0.25, inside + (1.0 - vSt.w) * 0.3 * (rvNoise(vRiverWorld.xz / 2.0).x - 0.3));
-          vec3 colour = sky * fres + body * (1.0 - fres) * murk + uSunGlint * glint * (1.0 - foam);
+          vec3 colour = (sky * fres + body * (1.0 - fres) * murk) * surfaceShade + uSunGlint * glint * (1.0 - foam) * sunGlint;
           vec3 white = outgoingLight / max(diffuseColor.rgb, 0.01) * 0.72;
           colour = mix(colour, white, foam);
           a = max(a, foam);

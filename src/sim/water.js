@@ -97,3 +97,9 @@ export function waterBase(windDir, windSpeed, obstacles) {
   }
   return best;
 }
+
+const _top = {};
+/** What a shadow falls on at (x, z): the ground, or the water over it. */
+export function surfaceAt(ground, x, z) {
+  return Math.max(ground.heightAt(x, z), waterAt(x, z, _top)?.level ?? -Infinity);
+}

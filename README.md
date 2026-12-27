@@ -271,6 +271,7 @@ Field, the long one south of High School Field, the Drau at the Austrian
 Valley, or the east shore of the alpine lake in the Dolomites. The Ski Resort has no water: there it slides on the snow or grass.
 
 Moving floats leave ripples on both lakes and rivers. The waves spread, drift with the current and fade after liftoff. They affect the reflections only.
+Planes' shadows fall on the water too, broken up by the ripples.
 
 - **Taxi** at about a fifth throttle, steering with the rudder (it turns the
   water rudders too). Let go and it turns into the wind by itself.
