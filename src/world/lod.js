@@ -24,6 +24,8 @@ const HIDDEN = 0.3;
 export const FADE_MOST = 400;
 /** When a tree last changed, if it isn't changing: long ago. */
 const LONG_AGO = -1e9;
+/** The ground under a tree, as a plane [nx, ny, nz, d], where there's none to hide it. */
+const ANYWHERE = [0, 0, 0, 1];
 /** The clock the fades run by (seconds), shared by every faded material. */
 export const lodFadeUniforms = { uLodTime: { value: 0 } };
 
@@ -83,10 +85,9 @@ const now = () => performance.now() / 1000;
  * fading in (positive), or out (negative). `part`:
  *   'leafy'    the leafy crowns and their branches
  *   'picture'  the pictures at rest (left out while they change)
- *   'blend'    the pictures changing, see-through, drawn over the leafy ones;
- *              `bushes`: the shapes [first, last] that stand in the ground
+ *   'blend'    the pictures changing, see-through, drawn over the leafy ones
  */
-export function addLodFade(material, part, bushes = [1, 0]) {
+export function addLodFade(material, part) {
   if (part === 'blend') {
     material.transparent = true;
     material.depthWrite = false;
@@ -114,18 +115,19 @@ export function addLodFade(material, part, bushes = [1, 0]) {
         .replace('#include <project_vertex>', 'if (vLodKeep < 0.5) transformed = vec3(0.0);\n#include <project_vertex>');
     }
     if (part === 'blend') {
-      // Drawn as if it stood in front of the whole crown, not through its middle.
+      // Drawn as if it stood in front of the whole crown, not through its
+      // middle: but not in front of the ground, which still hides what it
+      // did (aGround: the slope the tree stands on).
       shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
         #ifdef USE_INSTANCING
         {
           float reach = 1.4 * length(instanceMatrix[0].xyz);
           vec4 front = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(0.7, reach / max(length(mvPosition.xyz), 0.01))), 1.0);
           gl_Position.z = front.z / front.w * gl_Position.w;
-          // (Its foot still in the ground: at -0.9 in a bush's own space.)
-          vAboveGround = aShape > ${(bushes[0] - 0.5).toFixed(1)} && aShape < ${(bushes[1] + 0.5).toFixed(1)} ? (mat3(instanceMatrix) * transformed).y / length(instanceMatrix[1].xyz) + 0.9 : 1.0;
+          vAboveGround = dot(aGround, instanceMatrix * vec4(transformed, 1.0));
         }
         #endif`)
-        .replace('#include <common>', '#include <common>\nvarying float vAboveGround;');
+        .replace('#include <common>', '#include <common>\nattribute vec4 aGround;\nvarying float vAboveGround;');
     }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nflat in float vLodKeep;${part === 'blend' ? '\nvarying float vAboveGround;' : ''}`);
@@ -270,6 +272,7 @@ export class CrownLod {
     // How far each reaches from there (m), down to the foot of its trunk.
     this.reach = this.m.map((m, i) => 1.4 * m.getMaxScaleOnAxis()
       + (o.wood?.trunkMatrix ? Math.max(0, m.elements[13] - o.wood.trunkMatrix(items[i], new Matrix4()).elements[13]) : 0));
+    this.ground = []; // the slope each stands on (o.ground), once it's needed
     this.near = []; // the ones drawn in detail (or fading), in view or not
     this.shown = new Uint8Array(items.length).fill(1); // ... and those of them drawn
     this.facing = null; // which way the camera faced when they were chosen
@@ -651,6 +654,7 @@ export class CrownLod {
       return {
         x, y, z, matrix: this.m[i], color: this.col[i], lod: this.isLeafy[i] ? -s : s, bare: this.bare[i], leafRow: this.leafRow[i],
         shape: this.solid[this.shape[i]].geometry.attributes.aShape?.array[0] ?? 0,
+        ground: this.ground[i] ??= this.o.ground?.(x, z) ?? ANYWHERE,
       };
     }), this.at);
   }
@@ -668,6 +672,7 @@ export class ChangingPictures {
     m.setColorAt(0, _c); // (as the pictures)
     m.count = 0;
     for (const name of ['aLod', 'aBare', 'aSpecies', 'aShape']) m.geometry.setAttribute(name, new InstancedBufferAttribute(new Float32Array(most), 1));
+    m.geometry.setAttribute('aGround', new InstancedBufferAttribute(new Float32Array(most * 4), 4));
     m.renderOrder = -0.4; // after the sky and clouds, before the smoke
     m.frustumCulled = false; // (only those in view are here)
     m.raycast = () => {};
@@ -688,7 +693,7 @@ export class ChangingPictures {
     for (const e of all) e.d2 = (e.x - cx) ** 2 + (e.y - cy) ** 2 + (e.z - cz) ** 2;
     all.sort((a, b) => b.d2 - a.d2);
     const m = this.mesh;
-    const { aLod, aBare, aSpecies, aShape } = m.geometry.attributes;
+    const { aLod, aBare, aSpecies, aShape, aGround } = m.geometry.attributes;
     m.count = Math.min(all.length, m.instanceMatrix.count);
     for (let k = 0; k < m.count; k++) {
       const e = all[k + all.length - m.count]; // (too many: the nearest)
@@ -698,7 +703,8 @@ export class ChangingPictures {
       aBare.array[k] = e.bare;
       aSpecies.array[k] = e.leafRow;
       aShape.array[k] = e.shape;
+      aGround.array.set(e.ground, k * 4);
     }
-    for (const a of [aLod, aBare, aSpecies, aShape, m.instanceMatrix, m.instanceColor]) send(a, m.count);
+    for (const a of [aLod, aBare, aSpecies, aShape, aGround, m.instanceMatrix, m.instanceColor]) send(a, m.count);
   }
 }

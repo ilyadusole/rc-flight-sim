@@ -17,7 +17,7 @@ import {
   Box3, Sphere, BufferAttribute,
 } from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
-import { heightAt, gridHeight, gridCoordinate, TERRAIN_SIZE, TERRAIN_SEGMENTS, RUNWAY, PILOT_PAD } from '../sim/terrain.js';
+import { heightAt, normalAt, gridHeight, gridCoordinate, TERRAIN_SIZE, TERRAIN_SEGMENTS, RUNWAY, PILOT_PAD } from '../sim/terrain.js';
 import { BuildingDetails } from './buildingDetails.js';
 import { RoofPlanes, RoofSnow } from './roofSnow.js';
 import { buildingsMesh } from './buildings.js';
@@ -455,6 +455,12 @@ export function inTiles(geo, material, seg, n) {
     }
   }
   return group;
+}
+
+/** The ground's slope at (x, z) as a plane [nx, ny, nz, d]: nx x + ny y + nz z + d is the height above it. */
+export function groundPlane(x, z) {
+  const n = normalAt(x, z, new Vector3());
+  return [n.x, n.y, n.z, -(n.x * x + n.y * heightAt(x, z) + n.z * z)];
 }
 
 const HILLY = 40; // m between a site's highest and lowest ground, to be worth hillDepth
@@ -1269,6 +1275,7 @@ export class World {
         leafyMat: this.cardMat,
         solidMat: this.#impostorMat(),
         fades: this.changing,
+        ground: groundPlane,
         wood: {
           closeRadius: q.leafy.close ?? 0,
           plain: (k, sp) => this.#wood('plain', BUSH_SEEDS[k], sp, -0.9),
@@ -1500,6 +1507,7 @@ export class World {
         leafyMat: cardMat,
         solidMat: this.#impostorMat(),
         fades: this.changing,
+        ground: groundPlane,
         radius: q.leafy.radius,
         // Its species' wood: plain branches with the leafy crown, detailed
         // branches and trunk near the camera.
@@ -1546,6 +1554,7 @@ export class World {
         leafyMat: cardMat,
         solidMat: this.#impostorMat(),
         fades: this.changing,
+        ground: groundPlane,
         radius: q.leafy.radius,
         wood: {
           closeRadius: q.leafy.close ?? 0,
@@ -1691,7 +1700,7 @@ export class World {
     const picture = () => makeImpostor(addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial())), LOCATION.data?.ski ? ALPINE_FAR_TREES : SNOW_FAR_TREES), atlas);
     this.impMat = addLodFade(picture(), 'picture');
     // ... and while a tree changes to leafy or back, blended over it.
-    this.changing = new ChangingPictures(impostorGeometry(0), addLodFade(picture(), 'blend', [CROWN_SEEDS.length, CROWN_SEEDS.length + 1]));
+    this.changing = new ChangingPictures(impostorGeometry(0), addLodFade(picture(), 'blend'));
     return this.impMat;
   }
 

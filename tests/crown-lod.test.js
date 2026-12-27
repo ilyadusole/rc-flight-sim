@@ -263,3 +263,24 @@ it('draws the nearest trees first, and the kind with the nearest before the othe
   expect(lod.leafy.map(xs)).toEqual([[90, 60, 15], [110, 70, 30]]);
   expect(lod.leafy[1].renderOrder).toBeLessThan(lod.leafy[0].renderOrder);
 });
+
+it('a changing tree\'s picture is hidden by the slope it stands on, as it was at rest', () => {
+  const material = new MeshBasicMaterial();
+  const fades = new ChangingPictures(new PlaneGeometry(), material);
+  // A 45 degree slope, up to the east: the height above it is (y - x) / sqrt 2.
+  const k = Math.SQRT1_2;
+  const asked = [];
+  const lod = new CrownLod([[60, 60], [200, 200]], {
+    matrix: ([x, y], m) => m.makeScale(4, 4, 4).setPosition(x, y, 0),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, fades, radius: 100, onDraw() {},
+    ground: (x, z) => { asked.push([x, z]); return [-k, k, 0, 0]; },
+  });
+  lod.update(-50, 0, true, 60, 1);
+  lod.update(-30, 0, false, 60, 1); // comes within reach
+  expect(fades.mesh.count).toBe(1);
+  expect(asked).toEqual([[60, 0]]); // (only those that change, and once)
+  const plane = [...fades.mesh.geometry.attributes.aGround.array.slice(0, 4)];
+  plane.forEach((v, i) => expect(v).toBeCloseTo([-k, k, 0, 0][i], 6));
+});
