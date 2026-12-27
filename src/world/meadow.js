@@ -156,14 +156,15 @@ export class Meadow {
     this.flowers.material.visible = day >= 106 && day <= 263;
   }
 
-  update(camera, viewCamera) {
-    const rebuilt = this.rebuild(camera);
+  /** `build`: false to leave planting it afresh, if due, to a later frame. Returns whether it was. */
+  update(camera, viewCamera, build = true) {
+    const rebuilt = (build || this.x === undefined) && this.rebuild(camera);
     if (viewCamera) {
       this.view.multiplyMatrices(viewCamera.projectionMatrix, viewCamera.matrixWorldInverse);
-      if (!rebuilt && this.filtered && this.previous.equals(this.view)) return;
+      if (!rebuilt && this.filtered && this.previous.equals(this.view)) return false;
       this.previous.copy(this.view);
       this.frustum.setFromProjectionMatrix(this.view);
-    } else if (!rebuilt && !this.filtered) return;
+    } else if (!rebuilt && !this.filtered) return false;
     this.filtered = !!viewCamera;
     for (const batch of this.batches) {
       const { mesh, matrices, colors, slots, radius } = batch;
@@ -200,6 +201,7 @@ export class Meadow {
         }
       }
     }
+    return rebuilt;
   }
 
   rebuild(camera) {

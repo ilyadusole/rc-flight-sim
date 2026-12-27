@@ -492,9 +492,18 @@ Medium / High: how detailed the trees are and how far out, screen
 resolution, shadow sharpness) and scenery distance. Both are on the start
 screen too.
 
+*Menu → Debug* shows where the time goes: the frame rate, the processor's and
+graphics card's time, and draws and triangles for each part of the scenery
+(card times need Chrome or Edge, and not every phone gives them). *Copy
+results* copies the last ten seconds as text, with the longest frames and what
+was done in each. *Colour the levels of detail*
+paints detailed trees, plain ones and flat pictures different colours.
+
 Leafy trees and bushes switch to distant pictures according to crown size,
 camera height and zoom. Small hedges switch sooner than mature trees.
 Zooming in restores detail up to the range set by graphics quality.
+Detail reaches a quarter further round the plane you're watching, and less far
+towards the edges of the view.
 The change is visual only. Collisions and wind still use the full scenery.
 
 Barrack Field and High School Field scenery contains Environment Agency LIDAR data (heights and intensity) © Environment Agency

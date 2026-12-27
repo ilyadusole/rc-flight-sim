@@ -2,14 +2,16 @@
 // going round their loops, on towers with their sheaves, catwalks and
 // ladders, between stations. Where everything runs: src/sim/ski.js, the same
 // as the collisions. Beyond NEAR the carriers are plainer.
-import { Color, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshPhongMaterial, Object3D, Vector3 } from 'three';
+import { Color, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshPhongMaterial, Object3D, Vector3 } from 'three';
 import { cablePoint, carrierAt, loopPoint } from '../sim/ski.js';
-import { Solids } from './solids.js';
+import { SolidCells, Solids } from './solids.js';
 import { addSnowCover } from './snow.js';
 import { addCloudShadows } from './clouds.js';
 import { seatedSkier } from './skiers.js';
 
 const NEAR = 240; // m: carriers closer than this in full detail
+const CELL = 300; // m: towers, stations and ropes are drawn (or not) by areas this size
+const HANG = 7; // m: a carrier, with its hanger, is within this of the rope
 const galvanised = '#9aa3a6';
 const dark = '#23282c';
 const rubber = '#15171a';
@@ -325,12 +327,15 @@ function station(s, glass, line, end) {
 export function drawLifts(lines) {
   const root = new Group();
   const paint = (opts = {}) => addSnowCover(addCloudShadows(new MeshPhongMaterial({ vertexColors: true, shininess: 38, specular: '#3a4044', ...opts })), { flatness: 0.8 });
-  const fixed = new Solids();
-  const glass = new Solids();
-  const ropes = new Solids();
+  const fixed = new SolidCells(CELL);
+  const glass = new SolidCells(CELL);
+  const ropes = new SolidCells(CELL);
   for (const line of lines) {
-    for (let i = 1; i < line.towers.length - 1; i++) tower(fixed, line, i);
-    for (const end of [0, 1]) station(fixed, glass, line, end);
+    for (let i = 1; i < line.towers.length - 1; i++) tower(fixed.at(line.towers[i].x, line.towers[i].z), line, i);
+    for (const end of [0, 1]) {
+      const { x, z } = line.towers.at(-end);
+      station(fixed.at(x, z), glass.at(x, z), line, end);
+    }
     // The rope: a chain of thin bars, closer together where it curves most.
     const p = new Vector3();
     for (const side of [-1, 1]) {
@@ -342,21 +347,21 @@ export function drawLifts(lines) {
         for (let i = last ? 1 : 0; i <= n; i++) {
           cablePoint(p, line, a + ((b - a) * i) / n, side);
           const q = [p.x, p.y, p.z];
-          if (last) ropes.bar(last, q, line.drag ? 0.014 : 0.026, '#3c4246', 4);
+          if (last) ropes.at(p.x, p.z).bar(last, q, line.drag ? 0.014 : 0.026, '#3c4246', 4);
           last = q;
         }
       }
     }
   }
-  const still = new Mesh(fixed.geometry(), paint());
-  still.castShadow = still.receiveShadow = true;
-  const wires = new Mesh(ropes.geometry(), new MeshPhongMaterial({ vertexColors: true }));
+  const still = fixed.meshes(paint());
+  for (const m of still) m.castShadow = m.receiveShadow = true;
+  const wires = ropes.meshes(new MeshPhongMaterial({ vertexColors: true }));
   const glassMat = new MeshPhongMaterial({ color: '#33485a', shininess: 110, specular: '#a8c0cc', transparent: true, opacity: 0.72, side: DoubleSide, depthWrite: false });
-  const panes = new Mesh(glass.geometry(), glassMat);
-  root.add(still, wires, panes);
+  root.add(...still, ...wires, ...glass.meshes(glassMat));
 
   const at = new Object3D();
   const shiny = paint({ shininess: 80, specular: '#5c666c' });
+  const jackets = paint({ shininess: 80, specular: '#5c666c' }); // (its own: these have a colour each)
   const groups = lines.map((line, index) => {
     const n = line.count;
     const livery = LIVERY[line.name] ?? (line.kind === 'gondola' ? LIVERY['Silver Jet'] : LIVERY.chairs);
@@ -379,7 +384,7 @@ export function drawLifts(lines) {
     }
     if (seated) {
       // Who's on it: some seats taken on the way up, seldom on the way down.
-      const riders = new InstancedMesh(seatedSkier(), shiny, n * line.seats);
+      const riders = new InstancedMesh(seatedSkier(), jackets, n * line.seats);
       riders.instanceMatrix.setUsage(DynamicDrawUsage);
       riders.frustumCulled = false;
       const jacket = new Color();
@@ -392,7 +397,8 @@ export function drawLifts(lines) {
   });
 
   root.winter = true;
-  root.move = (time, eye) => {
+  /** `view`: what the camera sees (ViewCone): the carriers out of it are left out. */
+  root.move = (time, eye, view = null) => {
     for (const { line, n, parts } of groups) {
       let near = 0;
       let far = 0;
@@ -403,7 +409,9 @@ export function drawLifts(lines) {
       const count = runs || !line.drag ? n : 0;
       for (let i = 0; i < count; i++) {
         const d = carrierAt(line, runs ? time : 0, i / n);
-        at.rotation.set(0, loopPoint(at.position, line, d), 0);
+        const heading = loopPoint(at.position, line, d);
+        if (view && !view.sees(at.position.x, at.position.y, at.position.z, HANG)) continue;
+        at.rotation.set(0, heading, 0);
         // A gentle swing, and the drag lifts' bars trailing back.
         at.rotation.z = runs ? 0.018 * Math.sin(time * 0.9 + i * 2.1) : 0;
         at.scale.setScalar(1);
@@ -426,6 +434,9 @@ export function drawLifts(lines) {
         if (!m) continue;
         m.count = c;
         m.visible = c > 0;
+        if (!c) continue;
+        m.instanceMatrix.clearUpdateRanges();
+        m.instanceMatrix.addUpdateRange(0, c * 16);
         m.instanceMatrix.needsUpdate = true;
       }
     }

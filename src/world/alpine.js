@@ -167,6 +167,7 @@ export class AlpineScatter {
   /** @param {number} radius m round the camera; `buildings` (src/sim/buildings.js) are kept clear */
   constructor(radius, buildings = []) {
     this.radius = radius;
+    this.known = new Map(); // by cell: what stands there
     this.buildings = buildings;
     this.piste = onPiste(LOCATION.data?.ski?.pistes ?? []);
     const cap = Math.ceil((Math.PI * (radius + 8) ** 2) / CELL ** 2);
@@ -221,26 +222,42 @@ export class AlpineScatter {
     return { rock, x, z, size: rock ? 0.14 + 0.2 * big + 0.75 * big ** 7 : 0.4 + 0.5 * big, turn: rnd() * 6.283, tint: 0.8 + 0.4 * rnd() };
   }
 
+  /** ... remembered, as most of them are the same again a few metres on. */
+  placed(i, j) {
+    const key = (i + 32768) * 65536 + j + 32768;
+    let it = this.known.get(key);
+    if (it === undefined) {
+      if (this.known.size > 3e4) this.known.clear();
+      it = this.at(i, j);
+      if (it) {
+        it.y = heightAt(it.x, it.z);
+        it.up = normalAt(it.x, it.z, new Vector3());
+      }
+      this.known.set(key, it);
+    }
+    return it;
+  }
+
+  /** Returns whether it had to be done again. */
   update(camera) {
     const x = Math.round(camera.x / 8), z = Math.round(camera.z / 8);
     const high = camera.y - heightAt(camera.x, camera.z) > this.radius;
-    if (x === this.x && z === this.z && high === this.high) return;
+    if (x === this.x && z === this.z && high === this.high) return false;
     Object.assign(this, { x, z, high });
     this.rocks.count = this.roses.count = 0;
     this.group.visible = !high;
-    if (high) return;
-    const obj = new Object3D(), tint = new Color(), up = new Vector3(0, 1, 0), n = new Vector3();
+    if (high) return true;
+    const obj = new Object3D(), tint = new Color(), up = new Vector3(0, 1, 0);
     const reach = this.radius + 6;
     const [i0, i1, j0, j1] = [x * 8 - reach, x * 8 + reach, z * 8 - reach, z * 8 + reach].map((v) => Math.floor(v / CELL));
     for (let i = i0; i <= i1; i++) {
       for (let j = j0; j <= j1; j++) {
         if (((i + 0.5) * CELL - x * 8) ** 2 + ((j + 0.5) * CELL - z * 8) ** 2 > reach * reach) continue;
-        const it = this.at(i, j);
+        const it = this.placed(i, j);
         const mesh = it && (it.rock ? this.rocks : this.roses);
         if (!mesh || mesh.count >= mesh.instanceMatrix.count) continue;
-        obj.position.set(it.x, heightAt(it.x, it.z) - (it.rock ? 0.18 * it.size : 0.05), it.z);
-        normalAt(it.x, it.z, n);
-        obj.quaternion.setFromUnitVectors(up, n);
+        obj.position.set(it.x, it.y - (it.rock ? 0.18 * it.size : 0.05), it.z);
+        obj.quaternion.setFromUnitVectors(up, it.up);
         obj.rotateY(it.turn);
         obj.scale.set(it.size, it.size * (0.75 + 0.4 * (it.tint - 0.8)), it.size);
         obj.updateMatrix();
@@ -249,9 +266,14 @@ export class AlpineScatter {
       }
     }
     for (const m of [this.rocks, this.roses]) {
-      m.instanceMatrix.needsUpdate = true;
-      m.instanceColor.needsUpdate = true;
+      if (!m.count) continue;
+      for (const a of [m.instanceMatrix, m.instanceColor]) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, m.count * a.itemSize);
+        a.needsUpdate = true;
+      }
     }
+    return true;
   }
 
   dispose() {

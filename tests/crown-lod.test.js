@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { BoxGeometry, MeshBasicMaterial, PlaneGeometry } from 'three';
-import { CrownLod } from '../src/world/lod.js';
+import { BoxGeometry, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Vector3 } from 'three';
+import { CrownLod, ViewCone, focusRange } from '../src/world/lod.js';
+import { inTiles } from '../src/world/world.js';
 
 function plants(items) {
   const material = new MeshBasicMaterial();
@@ -40,4 +41,162 @@ it('uses altitude relative to the crown and retains hysteresis at the threshold'
   expect(lod.isLeafy[0]).toBe(false);
   lod.update(0, 0, false, 630);
   expect(lod.isLeafy[0]).toBe(true);
+});
+
+/** A camera at the origin, 2 m up, turned `deg` to the left of north. */
+function looking(deg) {
+  const camera = new PerspectiveCamera(50, 1.6, 0.1, 5000);
+  camera.position.set(0, 2, 0);
+  camera.rotation.y = (deg * Math.PI) / 180;
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+/** Trees in a ring, 60 m away, every 10 degrees; and one picture far off each way. */
+function ring() {
+  const at = (deg, d) => [-Math.sin((deg * Math.PI) / 180) * d, -Math.cos((deg * Math.PI) / 180) * d];
+  const items = [...Array.from({ length: 36 }, (_, i) => at(i * 10, 60)), at(0, 400), at(180, 400)];
+  const material = new MeshBasicMaterial();
+  return new CrownLod(items, {
+    matrix: ([x, z], m) => m.makeScale(4, 4, 4).setPosition(x, 5, z),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+  });
+}
+
+it('leaves the leafy trees behind you out, and has every one in view as you turn', () => {
+  const lod = ring();
+  const cone = new ViewCone();
+  lod.update(0, 0, true, 2, 1);
+  expect(lod.leafy[0].count).toBe(36); // (all, without a view)
+  for (let deg = 0; deg <= 360; deg += 1.7) {
+    const view = cone.set(looking(deg));
+    expect(lod.update(0, 0, false, 2, 1, view)).toBe(false); // (no tree changes level)
+    expect(lod.leafy[0].count).toBeLessThan(18);
+    expect(lod.solid[0].count).toBe(2);
+    lod.pos.forEach(([x, z, y], i) => {
+      if (lod.isLeafy[i] && view.sees(x, y, z, 5.6)) expect(lod.shown[i]).toBe(1);
+    });
+  }
+  // The shadow map and the editor get them all back.
+  lod.update(0, 0, false, 2, 1, null);
+  expect(lod.leafy[0].count).toBe(36);
+});
+
+it('sends the GPU only the instances in use', () => {
+  const lod = ring();
+  lod.update(0, 0, true, 2, 1);
+  lod.update(0, 0, false, 2, 1, new ViewCone().set(looking(0)));
+  const { count, instanceMatrix } = lod.leafy[0];
+  expect(instanceMatrix.updateRanges).toEqual([{ start: 0, count: count * 16 }]);
+});
+
+it('cuts the ground into tiles that cover it exactly once', () => {
+  const seg = 21;
+  const geo = new PlaneGeometry(210, 210, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const tiles = inTiles(geo, new MeshBasicMaterial(), seg, 8);
+  expect(tiles.children).toHaveLength(64);
+  const key = (a, i) => `${a[i]},${a[i + 1]},${a[i + 2]}`;
+  const tris = tiles.children.flatMap((m) => Array.from({ length: m.geometry.index.count / 3 }, (_, i) => key(m.geometry.index.array, i * 3)));
+  const whole = Array.from({ length: geo.index.count / 3 }, (_, i) => key(geo.index.array, i * 3));
+  expect(tris.sort()).toEqual(whole.sort());
+  expect(tiles.children[0].geometry.boundingSphere.radius).toBeLessThan(30);
+});
+
+/** A wood of `n` trees, each with its own spot, and what the pictures' buffers say is drawn. */
+function wood(n) {
+  const items = Array.from({ length: n }, (_, i) => [((i * 37) % 101) * 6 - 300, ((i * 61) % 97) * 6 - 290, i]);
+  const material = new MeshBasicMaterial();
+  const where = new Map();
+  const lod = new CrownLod(items, {
+    matrix: ([x, z], m) => m.makeScale(4, 4, 4).setPosition(x, 5, z),
+    color: (_, out) => out, shape: ([, , i]) => i % 2,
+    leafy: [new BoxGeometry(), new BoxGeometry()], solid: [new PlaneGeometry(), new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw: (item, mesh, slot) => where.set(item, [mesh, slot]),
+  });
+  const at = (mesh, k) => `${mesh.instanceMatrix.array[k * 16 + 12]},${mesh.instanceMatrix.array[k * 16 + 14]}`;
+  const pictures = () => lod.solid.flatMap((m, s) => Array.from({ length: m.count }, (_, k) => `${s}:${at(m, k)}`)).sort();
+  return { lod, items, where, at, pictures };
+}
+
+it('keeps the pictures right as trees come and go, sending only those that changed', () => {
+  const { lod, items, where, at, pictures } = wood(1500);
+  lod.update(0, 0, true, 2, 1);
+  let sent = 0;
+  let passes = 0;
+  for (let x = 0; x <= 200; x += 4) {
+    for (const m of lod.solid) m.instanceMatrix.clearUpdateRanges();
+    if (!lod.update(x, x / 3, false, 2, 1)) continue;
+    passes++;
+    for (const m of lod.solid) for (const r of m.instanceMatrix.updateRanges) {
+      expect(r.start + r.count).toBeLessThanOrEqual(m.count * 16);
+      sent += r.count / 16;
+    }
+    // Every tree further off has one picture, in its own place; and any that has just turned leafy still does.
+    const got = pictures();
+    expect(new Set(got).size).toBe(got.length);
+    items.forEach((it, i) => {
+      if (lod.isLeafy[i]) return;
+      expect(got).toContain(`${i % 2}:${it[0]},${it[1]}`);
+      const [mesh, slot] = where.get(it);
+      expect(at(mesh, slot)).toBe(`${it[0]},${it[1]}`);
+    });
+  }
+  expect(passes).toBeGreaterThan(10);
+  expect(sent / passes).toBeLessThan(250); // (of 1500)
+});
+
+it('never sends a buffer with nothing in it (WebGL takes a length of 0 as all of it)', () => {
+  const lod = plants([[35, 1, 1]]);
+  lod.update(0, 0, true, 1, 1);
+  lod.update(2000, 0, true, 1, 1);
+  expect(lod.leafy[0].count).toBe(0);
+  for (const m of [...lod.leafy, ...lod.solid]) for (const r of m.instanceMatrix.updateRanges) expect(r.count).toBeGreaterThan(0);
+});
+
+it('draws trees in detail furthest out round the plane you are watching', () => {
+  expect(focusRange(1)).toBeGreaterThan(1);
+  expect(focusRange(Math.cos((22 * Math.PI) / 180))).toBeCloseTo(1);
+  expect(focusRange(-1)).toBeLessThan(1);
+  const at = (deg, d) => [-Math.sin((deg * Math.PI) / 180) * d, -Math.cos((deg * Math.PI) / 180) * d];
+  const material = new MeshBasicMaterial();
+  const lod = new CrownLod([at(0, 150), at(20, 150), at(40, 110)], {
+    matrix: ([x, z], m) => m.makeScale(6, 6, 6).setPosition(x, 5, z),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+  });
+  const cone = new ViewCone();
+  lod.update(0, 0, true, 2, 1, cone.set(looking(0)));
+  expect(lod.isLeafy).toEqual([true, false, false]);
+  // The camera stays put; the plane is off to the left of the picture.
+  const [x, z] = at(20, 80);
+  lod.update(0, 0, false, 2, 1, cone.set(looking(0), new Vector3(x, 10, z)));
+  expect(lod.isLeafy).toEqual([false, true, true]);
+  // Looking round a little doesn't set them off again.
+  const [x2, z2] = at(22, 80);
+  expect(lod.update(0, 0, false, 2, 1, cone.set(looking(0), new Vector3(x2, 10, z2)))).toBe(false);
+});
+
+it('makes every kind of wood ahead, nearest first, so none is made in flight', () => {
+  const made = [];
+  const geo = (name) => () => { made.push(name); return new BoxGeometry(); };
+  const material = new MeshBasicMaterial();
+  const lod = new CrownLod([[500, 0, 0], [900, 0, 1], [300, 0, 2]], {
+    matrix: ([x, z], m) => m.makeScale(4, 4, 4).setPosition(x, 5, z),
+    color: (_, out) => out, shape: ([, , k]) => k,
+    leafy: [0, 1, 2].map(() => new BoxGeometry()), solid: [0, 1, 2].map(() => new PlaneGeometry()),
+    leafyMat: material, solidMat: material, radius: 140, onDraw() {},
+    wood: { closeRadius: 20, plain: (k) => geo(k)(), close: (k) => geo(k)(), plainMat: material, closeMat: material },
+  });
+  lod.update(0, 0, true, 2, 1);
+  expect(made).toEqual([]);
+  let n = 0;
+  while (lod.prepare()) n++;
+  expect(n).toBe(6);
+  expect(made).toEqual([2, 2, 0, 0, 1, 1]);
+  lod.update(900, 0, false, 2, 1);
+  expect(made).toHaveLength(6);
 });

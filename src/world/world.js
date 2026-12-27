@@ -14,6 +14,7 @@ import {
   CanvasTexture, RepeatWrapping, SRGBColorSpace, InstancedMesh, CylinderGeometry, IcosahedronGeometry,
   Object3D, BoxGeometry, ConeGeometry, Group, Vector3, MathUtils, DoubleSide, Float32BufferAttribute,
   MeshBasicMaterial, ShaderMaterial, SphereGeometry, BackSide, MeshLambertMaterial, Matrix4, ShaderChunk,
+  Box3, Sphere, BufferAttribute,
 } from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { heightAt, gridHeight, gridCoordinate, TERRAIN_SIZE, TERRAIN_SEGMENTS, RUNWAY, PILOT_PAD } from '../sim/terrain.js';
@@ -30,7 +31,7 @@ import { addStripGrass, addGroundDetail, groundUniforms } from './ground.js';
 import { seasonFor } from './seasons.js';
 import { broadleafCrown, conifer, trunk, coniferTrunk, simpleTrunk, blobCrown, addLeafShading, leafUniforms } from './trees.js';
 import { fluffyCrown, crownWood, fluffyConifer, coniferWood, makeFluffy, fluffyDepthMaterial, pickAsBall, setLeafDetail, setLeafSpecies, leafTexture, LEAF_ROWS } from './fluffy.js';
-import { CrownLod, addLodFade, addCloseSwitch, closeUniforms } from './lod.js';
+import { CrownLod, ViewCone, addLodFade, addCloseSwitch, closeUniforms } from './lod.js';
 import { LowCloud } from './mist.js';
 import { crownDepthMaterial } from './shadows.js';
 import { addSnowCover, snowUniforms, snowVisibility } from './snow.js';
@@ -404,6 +405,56 @@ const SNOW_FAR_TREES = { foliage: true, amount: 0.8, strength: 0.8 };
 const _mistColour = new Color();
 const _cloudTop = new Color();
 const _cloudSun = new Color();
+
+const TRUNK_CELL = 300; // m: distant trunks are drawn by squares this big
+const GROUND_TILES = 8; // the ground is drawn in this many tiles each way
+
+/** Trees (or anything with x and z) by the square of the map they're in. */
+function inCells(list, size) {
+  const cells = new Map();
+  for (const t of list) {
+    const key = `${Math.floor(t.x / size)},${Math.floor(t.z / size)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(t);
+  }
+  return [...cells.values()];
+}
+
+/**
+ * A grid of ground (`seg` squares each way) as a group of n x n tiles, so
+ * those out of view aren't drawn. They share the corners, colours and slopes
+ * worked out for the whole, so there are no seams.
+ */
+export function inTiles(geo, material, seg, n) {
+  const group = new Group();
+  const whole = geo.index.array; // (six corners a square, row by row)
+  const p = geo.attributes.position;
+  const v = new Vector3();
+  const edge = (k) => Math.round((k * seg) / n);
+  for (let tz = 0; tz < n; tz++) {
+    for (let tx = 0; tx < n; tx++) {
+      const [x0, x1, z0, z1] = [edge(tx), edge(tx + 1), edge(tz), edge(tz + 1)];
+      const index = new whole.constructor((x1 - x0) * (z1 - z0) * 6);
+      const box = new Box3();
+      for (let z = z0, at = 0; z < z1; z++) {
+        const row = whole.subarray((z * seg + x0) * 6, (z * seg + x1) * 6);
+        index.set(row, at);
+        at += row.length;
+      }
+      for (const i of index) box.expandByPoint(v.fromBufferAttribute(p, i));
+      const tile = new BufferGeometry();
+      for (const [name, a] of Object.entries(geo.attributes)) tile.setAttribute(name, a);
+      tile.setIndex(new BufferAttribute(index, 1));
+      tile.boundingBox = box;
+      tile.boundingSphere = box.getBoundingSphere(new Sphere());
+      const mesh = new Mesh(tile, material);
+      mesh.receiveShadow = true;
+      mesh.userData.kind = 'terrain';
+      group.add(mesh);
+    }
+  }
+  return group;
+}
 
 export class World {
   /** @param {import('../sim/obstacles.js').Obstacles} obstacles */
@@ -972,8 +1023,7 @@ export class World {
       this.scene.add(this.alpine.group);
       this.builtScenery.push(this.alpine.group);
     }
-    const ground = new Mesh(geo, addLandingShadows(mat));
-    ground.receiveShadow = true;
+    const ground = inTiles(geo, addLandingShadows(mat), seg, GROUND_TILES);
     this.scene.add(ground);
     this.terrainMesh = ground;
     ground.userData.kind = 'terrain';
@@ -993,13 +1043,18 @@ export class World {
     }
     this.ponds = makeLakes();
     const d = LOCATION.data;
+    // (What each counts as in the drawing times: src/view/perf.js.)
+    const part = (name, o) => {
+      if (o) o.userData.perfPart = name;
+      return o;
+    };
     const more = [
       this.ponds,
-      makeReeds(),
-      d?.roads && drawRoads(d),
-      d?.goals?.length && drawGoals(d.goals, heightAt),
-      this.obstacles.power.length && drawPower(this.obstacles.power),
-      this.obstacles.landmarks.length && drawLandmarks(this.obstacles.landmarks),
+      part('Water', makeReeds()),
+      part('Roads and rails', d?.roads && drawRoads(d)),
+      part('Fences, cars, tents', d?.goals?.length && drawGoals(d.goals, heightAt)),
+      part('Pylons and towers', this.obstacles.power.length && drawPower(this.obstacles.power)),
+      part('Pylons and towers', this.obstacles.landmarks.length && drawLandmarks(this.obstacles.landmarks)),
     ].filter(Boolean);
     if (more.length) this.scene.add(...more);
     this.builtScenery.push(...more);
@@ -1132,7 +1187,7 @@ export class World {
   /** Update the vegetation from the same wind and gust state as the aircraft. */
   updateTrees(t, wind, dt) {
     updateGrassWind(wind, dt);
-    if (this.ski && dt > 0) this.ski.move(this.liftTime += dt, this.lodAt);
+    if (this.ski) this.liftTime += dt; // (moved in updateLod, once the view is known)
     leafUniforms.uLeafTime.value = t;
     leafUniforms.uWindSpeed.value = wind.speed + wind.gust.length() * 0.5;
     const from = (wind.directionDeg * Math.PI) / 180;
@@ -1223,6 +1278,7 @@ export class World {
       o.traverse((m) => m.geometry?.dispose());
     }
     this.#site();
+    this.alpine?.known.clear(); // (boulders keep clear of buildings)
     this.placeWindsock();
     if (this.seasonDay != null) {
       this.leafy = undefined; // the new crowns' shadows follow the season too
@@ -1305,13 +1361,15 @@ export class World {
     // the camera, pictures beyond), so the classic solid crowns and conifers
     // aren't made at all (they took a good part of start-up).
     const SP = Object.keys(WOOD);
+    const farTrunk = simpleTrunk();
     const sets = this.fluffy
       ? [
         // Near trunks grown as their species grows them (where it forks, its
         // main limbs): a design per trunk pick and species.
         { trees: near, crowns: [], conifers: [], trunks: TRUNK_SEEDS.flatMap((seed) => SP.map((sp) => trunk(seed, false, WOOD[sp].trunk, { stemOnly: true }))),
           trunkIndex: (t) => (t.pick % 3) * SP.length + Math.max(0, SP.indexOf(speciesOf(t).name)) },
-        { trees: far, crowns: [], conifers: [], trunks: [simpleTrunk()] },
+        // (By area, so those out of view aren't drawn.)
+        ...inCells(far, TRUNK_CELL).map((trees) => ({ trees, crowns: [], conifers: [], trunks: [farTrunk] })),
       ]
       : [
         { trees: near, crowns: CROWN_SEEDS.map((s) => broadleafCrown(s, q.nearDetail)), trunks: [trunk(3), trunk(41), trunk(67)], conifers: [conifer(5), conifer(17), conifer(29)] },
@@ -1519,7 +1577,7 @@ export class World {
         this.twigMeshes.push(m);
         m.visible = this.twigsOn ?? true;
       }
-      if (this.shadows && role === 'twigs') this.shadows.dirty = true;
+      if (this.shadows && role === 'twigs' && !lod.preparing) this.shadows.dirty = true;
     };
     for (const m of lod.woodMeshes) addWood(m);
     if (lod.o.wood) lod.o.wood.added = addWood;
@@ -1585,22 +1643,72 @@ export class World {
     return this.impMat;
   }
 
-  /** Leafy crowns follow the camera (src/world/lod.js): call every frame. */
-  updateLod(camPos, camera) {
-    if (!this.googleMode) {
-      this.woodland.update(camPos);
-      this.meadow?.update(camPos, camera);
-      this.alpine?.update(camPos);
-    }
+  /**
+   * Leafy crowns follow the camera (src/world/lod.js): call every frame,
+   * after updateShadows and updateTrees. `clip`: leave out those out of view;
+   * `subject`: the plane you're watching (its position), where detail matters most.
+   */
+  updateLod(camPos, camera, clip = true, subject = null) {
     // Focal length relative to a 45° vertical field of view.
     const zoom = camera?.isPerspectiveCamera ? camera.projectionMatrix.elements[5] * Math.tan(Math.PI / 8) : 1;
-    if (!this.googleMode) {
-      this.buildingDetails?.update(camPos, zoom);
-      this.roofSnow?.update(camPos, zoom);
-      this.hutSnow?.update(camPos, zoom);
-    }
+    if (!this.googleMode) this.#nearby(camPos, camera, zoom);
     this.lodAt = { x: camPos.x, z: camPos.z, y: camPos.y, zoom };
-    for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom)) this.#syncTwigs(lod);
+    // Only the detailed trees in view: but all of them on a frame that also
+    // redraws the shadow map (now and then), for the shadows of those behind you.
+    const view = clip && camera ? (this.viewCone ??= new ViewCone()).set(camera, subject) : null;
+    const all = !view || !!this.shadows?.light.shadow.needsUpdate;
+    for (const lod of this.lods ?? []) if (lod.update(camPos.x, camPos.z, false, camPos.y, zoom, view, all)) this.#syncTwigs(lod);
+    this.ski?.move(this.liftTime, this.lodAt, view);
+  }
+
+  /**
+   * Make the branches of trees you haven't been near yet, for up to `ms`
+   * (at least one kind): while loading, or paused. False when all are made.
+   */
+  prepareWood(ms = 0) {
+    const end = performance.now() + ms;
+    let more = true;
+    do more = (this.lods ?? []).some((lod) => lod.prepare());
+    while (more && performance.now() < end);
+    return more;
+  }
+
+  /**
+   * What's only near the camera: plants, building details, thick roof snow.
+   * Each is laid out afresh every few metres, which takes a while, so only
+   * one is done a frame, in turn (all of them after a jump elsewhere).
+   */
+  #nearby(camPos, camera, zoom) {
+    const jobs = [
+      ['undergrowth', () => this.woodland.update(camPos)],
+      ['grass', () => this.meadow?.update(camPos, camera)],
+      ['boulders and bushes', () => this.alpine?.update(camPos)],
+      ['building details', () => this.buildingDetails?.update(camPos, zoom)],
+      ['roof snow', () => this.roofSnow?.update(camPos, zoom)],
+      ['hut snow', () => this.hutSnow?.update(camPos, zoom)],
+    ];
+    const MEADOW = 1;
+    this.laidOut = null; // (for the Debug tab: what was done this frame)
+    const jump = !this.nearbyAt || this.nearbyAt.distanceToSquared(camPos) > 15 * 15;
+    (this.nearbyAt ??= new Vector3()).copy(camPos);
+    let planted = false;
+    if (jump) {
+      for (const [, job] of jobs) job();
+      planted = true;
+      this.laidOut = 'everything near the camera';
+    } else {
+      const from = this.nearbyTurn ?? 0;
+      for (let k = 0; k < jobs.length; k++) {
+        const i = (from + k) % jobs.length;
+        planted ||= i === MEADOW;
+        if (!jobs[i][1]()) continue;
+        this.laidOut = jobs[i][0];
+        this.nearbyTurn = (i + 1) % jobs.length;
+        break;
+      }
+    }
+    // (Its blades are picked out for the view every frame, whoever's turn it is.)
+    if (!planted) this.meadow?.update(camPos, camera, false);
   }
 
   #props() {

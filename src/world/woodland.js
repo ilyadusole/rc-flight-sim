@@ -116,6 +116,7 @@ function batch(kind, capacity, radius) {
     if (kind === 'grass') plantFade(shader, 'patchRadius');
   };
   const mesh = new InstancedMesh(patch(kind), mat, capacity);
+  mesh.setColorAt(0, new Color()); // (its shader is made while loading, and has to know there are colours)
   mesh.count = 0;
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
@@ -151,7 +152,7 @@ export class Woodland {
 
   update(camera) {
     const x = Math.round(camera.x / 8) * 8, z = Math.round(camera.z / 8) * 8;
-    if (x === this.x && z === this.z) return;
+    if (x === this.x && z === this.z) return false;
     this.x = x;
     this.z = z;
     canopy.draw(x, z);
@@ -191,5 +192,6 @@ export class Woodland {
         attr.needsUpdate = true;
       }
     }
+    return true;
   }
 }

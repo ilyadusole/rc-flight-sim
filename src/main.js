@@ -25,6 +25,7 @@ import { updateLandingShadows } from './world/landing.js';
 import { Shadows, useShadowLayers } from './world/shadows.js';
 import { PlaneShadow } from './view/planeShadow.js';
 import { FpvVideo } from './view/fpvVideo.js';
+import { Perf } from './view/perf.js';
 import { VideoLink } from './sim/videoLink.js';
 import { Peers } from './view/peers.js';
 import { addNavLights } from './view/navlights.js';
@@ -221,6 +222,9 @@ const { texel: markTexel, tiles: markTiles } = quality.snowMarks;
 const gl2 = renderer.getContext();
 const snowTracks = new SnowTracks({ texel: markTexel, tiles: Math.min(markTiles, gl2.getParameter(gl2.MAX_ARRAY_TEXTURE_LAYERS) || 256) });
 world.scene.add(snowTracks.mesh);
+for (const o of [smoke.mesh, wake.root, snowTracks.mesh]) o.userData.perfPart = 'Smoke, wake and marks';
+// Where each frame's time goes (Menu → Debug).
+const perf = new Perf(renderer, world);
 
 /** Over a groomed strip: firm snow, with only a little loose on top. */
 const onPiste = (ac = aircraft) => !!LOCATION.data?.ski && bareSurfaceAt(ac.position.x, ac.position.z) === SURFACES.piste;
@@ -266,6 +270,7 @@ function replaceModel() {
   navLights = addNavLights(model, { shine: true });
   updateFlex = wingFlex(model, aircraft.wingSpan, navLights);
   planeShadow.setModel(model, entry.def.wingSpan);
+  model.root.userData.perfPart = 'Planes';
   world.scene.add(model.root);
   snowTracks.setModel(model);
 }
@@ -411,6 +416,8 @@ function applySettings() {
   const showTouch = settings.touchControls === 'on' || (settings.touchControls === 'auto' && (TOUCH_DEVICE || touchSeen));
   touch.setVisible(showTouch);
   touch.setMode(Number(settings.stickMode));
+  perf.setMode(settings.debugStats);
+  if (!!settings.debugLod !== perf.tinted.size > 0) perf.tint(!!settings.debugLod);
   if (rig.mode !== settings.cameraMode) rig.setMode(settings.cameraMode);
 }
 
@@ -855,6 +862,12 @@ const panel = new Panel(document.getElementById('panel'), {
     }
   },
   onReset: resetAircraft,
+  perfReport: () => perf.report([
+    `${LOCATION.name} · ${qualityPreset(settings).name} · ${CAMERA_LABELS[rig.mode]} · day ${settings.dayOfYear}, ${settings.timeOfDay} h · snow ${Math.round(world.snow.cover * 100)}%`,
+    `Scenery distance ${settings.viewDistance || 'unlimited'} · grass ${settings.grassDistance} · ${settings.aiFlyers} AI flyers · ${window.innerWidth}×${window.innerHeight} at ${window.devicePixelRatio}×`,
+    navigator.userAgent,
+    '',
+  ]),
   onRestartChallenge: () => {
     challenges.restart();
     resetAircraft();
@@ -1108,6 +1121,7 @@ const windsockPos = new Vector3(obstacles.windsock?.x ?? 0, obstacles.windsock?.
 
 function frame(now) {
   requestAnimationFrame(frame);
+  perf.begin('Flight');
   // (The first frame's timestamp can be just before `last`.)
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
@@ -1150,6 +1164,7 @@ function frame(now) {
     aircraft.propEffects = settings.propEffects;
     aircraft.wingOverstress = settings.wingOverstress;
     aircraft.update(dt);
+    perf.mark('Smoke, wake and marks');
     smoke.update(dt, aircraft, wind, settings.smoke);
     wake.update(dt, aircraft, smokeLight.copy(world.hemi.color).multiplyScalar(world.hemi.intensity * 0.3)
       .add(sunLight.copy(world.sun.color).multiplyScalar(world.sun.intensity * 0.3)));
@@ -1164,9 +1179,12 @@ function frame(now) {
       snowTracks.setModel(model); // (without the part that came off)
     }
     debris.update(dt);
+    perf.mark('AI flyers');
     ai.update(dt);
+    perf.mark('Smoke, wake and marks');
     snowTracks.update(aircraft, dt, world.snow, debris.items, onPiste() ? 0.45 : 1, aiInSnow());
     const soaring = wind.thermalStrength > 0 || wind.slopeLift;
+    perf.mark('Flight');
     osd.update(dt, aircraft, soaring ? wind.at(aircraft.position, aircraft.time, windTmp).y : null);
   }
   // Following the clock: move the sun along every 20 s.
@@ -1174,6 +1192,7 @@ function frame(now) {
     clockTimer = 20;
     applyTime();
   }
+  perf.mark('Planes and cameras');
   // Others see you even while your menu is open.
   mp.update(dt, aircraft);
 
@@ -1209,6 +1228,7 @@ function frame(now) {
   peers.shadowCtx = { renderer, lightDir: world.lightDir, strength: shadowDark };
   // (AI flyers are drawn the same way, alongside them.)
   const others = ai.peers.size ? new Map([...mp.peers, ...ai.peers]) : mp.peers;
+  perf.mark('Other planes', true);
   const hit = peers.update(others, dt, rig.camera, { aircraft, id: entry.id, solid, watching });
   if (hit) {
     // Mid-air (or on the ground): the part that hit breaks off, and the other
@@ -1219,7 +1239,9 @@ function frame(now) {
     if (hit.peer.ai) ai.hit(hit.peer.id, hit.theirPart, hit.relSpeed);
     else mp.sendHit(hit.peer.id, hit.theirPart, hit.relSpeed);
   }
+  perf.mark('Challenge', true);
   challenges.update(dt, { aircraft, entry, camera: rig.camera, paused: paused || editor.active, peers, mp, shadow: { renderer, lightDir: world.lightDir, strength: shadowDark } });
+  perf.mark('Planes and cameras');
   const showStall = settings.showStall && !editor.active && !watched;
   if (stallOverlay && (!showStall || stallOverlay.aircraft !== aircraft)) {
     stallOverlay.dispose();
@@ -1235,18 +1257,27 @@ function frame(now) {
     }
     windArrows.update(paused ? 0 : dt, wind, ground, (watched?.pilot.ac ?? aircraft).position, rig.camera, settings);
   } else if (windArrows) windArrows.mesh.visible = false;
+  perf.mark('Scenery');
   world.updateShadows();
+  if (world.shadows?.light.shadow.needsUpdate) perf.note('scenery shadows redrawn');
   world.updateTrees(now / 1000, wind, paused ? 0 : dt);
-  world.updateLod(rig.camera.position, rig.camera); // leafy crowns near the camera (src/world/lod.js)
+  perf.mark('Choosing levels of detail');
+  // Leafy crowns near the camera, and round the plane you're watching (src/world/lod.js).
+  world.updateLod(rig.camera.position, rig.camera, !editor.active, (watched?.pilot.ac ?? aircraft).position);
+  if (paused && !editor.active) world.prepareWood();
+  if (world.laidOut) perf.note(`${world.laidOut} laid out afresh`);
+  perf.mark('Your plane\'s shadow', true);
   updateLandingShadows(aircraft, ground);
   updateGrassWash(aircraft);
   planeShadow.update(renderer, aircraft.position, world.lightDir, shadowDark);
+  perf.mark('Scenery');
   world.updateWindsock(wind.at(windsockPos, 0, windTmp), dt, now / 1000);
   if (!paused) world.updateClouds(dt, wind); // (the steady wind: drift aloft)
   world.updateWeather(rig.camera.position, paused ? 0 : dt, windTmp);
   world.updateSnowfall(paused ? 0 : dt, windTmp, rig.camera, renderer.domElement.height);
   world.updateWater(paused ? 0 : dt, windTmp);
 
+  perf.mark('Planes and cameras');
   const eye = rig.pilotEye();
   const dist = eye.distanceTo(aircraft.position);
   // The FPV video: from the plane you're riding in to the goggles on your head.
@@ -1276,10 +1307,14 @@ function frame(now) {
   }
   glare.update(rig.camera, world, obstacles, dt, settings.sunGlare !== false && !editor?.active);
   if (!goggles || !fpvVideo.stuck(videoLink)) {
+    perf.mark('3D clouds', true);
     world.renderClouds(renderer, rig.camera); // (3D clouds on Medium and High)
+    perf.mark('Drawing the view', true);
     renderer.render(world.scene, rig.camera);
   }
+  perf.mark('FPV picture', goggles);
   if (goggles) fpvVideo.draw(renderer, videoLink, dt);
+  perf.mark('Readings');
   if (editor.active) osd.clear();
   else osd.draw(rig.mode, aircraft, {
     stall,
@@ -1300,6 +1335,7 @@ function frame(now) {
     vfov: rig.camera.fov,
     tilt: (settings.fpvTilt * Math.PI) / 180,
   });
+  perf.mark('Sound');
   // The sound is the plane you're watching: yours, or the AI flyer you
   // switched to (V). Bumps and crashes heard only from that one (the others'
   // dropped, not saved up to all play at once when you switch to them).
@@ -1307,6 +1343,7 @@ function frame(now) {
   for (const p of ai.pilots) if (p.pilot.ac !== heard) p.pilot.ac.impacts?.splice(0);
   if (heard !== aircraft) aircraft.impacts?.splice(0);
   sound.update(heard, heard === aircraft ? dist : eye.distanceTo(heard.position), fpv, eye);
+  perf.end(!paused);
 }
 
 // Before the Fly button comes on: get the graphics card ready, so the first
@@ -1319,6 +1356,7 @@ setStage('Preparing the graphics…', 0);
 await nextFrame();
 rig.update(aircraft, 0);
 rig.camera.updateMatrixWorld();
+world.prepareWood(1500); // (any left are made before you press Fly, or while paused)
 try {
   await renderer.compileAsync(world.scene, rig.camera);
 } catch (e) {
@@ -1326,8 +1364,8 @@ try {
 }
 setStage('Preparing the graphics…', 0.6);
 await nextFrame();
+world.updateShadows(); // (first: so the trees behind you are there for the shadow map)
 world.updateLod(rig.camera.position, rig.camera);
-world.updateShadows();
 renderer.render(world.scene, rig.camera);
 {
   // Wait for the graphics card to have done it: drawing is queued, so
@@ -1351,6 +1389,7 @@ window.sim = {
   snowTracks,
   aiInSnow,
   smoke,
+  perf,
   renderer,
   rig,
   mp,

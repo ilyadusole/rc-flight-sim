@@ -381,9 +381,9 @@ export class RoofSnow {
   update(camera, zoom = 1) {
     const snowing = snowUniforms.uSnow.value > 0.05 || snowUniforms.uSnowLine.value < 9e4;
     this.group.visible = snowing;
-    if (!snowing) return;
+    if (!snowing) return false;
     const range = this.radius * Math.min(1.6, Math.max(0.75, zoom));
-    if (this.at.distanceToSquared(camera) < 25 && Math.abs(range - this.range) < 3) return;
+    if (this.at.distanceToSquared(camera) < 25 && Math.abs(range - this.range) < 3) return false;
     this.at.copy(camera);
     this.range = range;
     const near = [];
@@ -403,7 +403,14 @@ export class RoofSnow {
       for (const name in this.attrs) this.attrs[name].array.set(p[name], i * this.attrs[name].itemSize);
     });
     this.slopes.geometry.instanceCount = near.length;
-    for (const name in this.attrs) this.attrs[name].needsUpdate = true;
+    for (const name in this.attrs) {
+      if (!near.length) break;
+      const a = this.attrs[name];
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, near.length * a.itemSize);
+      a.needsUpdate = true;
+    }
+    return true;
   }
 
   dispose() {
