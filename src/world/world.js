@@ -5,6 +5,7 @@ import { updateGrassWind } from './grassWind.js';
 import { bakeContacts } from './contacts.js';
 import { addTurfRelief } from './relief.js';
 import { Meadow } from './meadow.js';
+import { lakeMirror } from './lakeMirror.js';
 import { village } from './bohinj.js';
 import { viaduct } from './viaduct.js';
 import { AlpineScatter } from './alpine.js';
@@ -512,6 +513,9 @@ export class World {
     // The ground, trees, buildings and fences drawn from the site data, which
     // Google's photorealistic tiles replace when they're on.
     this.builtScenery = [];
+    // Dense gardens use the existing blended tree impostors a little earlier.
+    // Keep the close branches and the long-distance visibility unchanged.
+    this.crownRadius = this.quality.leafy?.radius * (LOCATION.layout.bohinj ? .74 : 1);
     this.viewDistance = opts.viewDistance ?? Infinity;
     // Leafy crowns and bushes (src/world/fluffy.js), or the classic solid ones.
     this.fluffy = opts.treeStyle !== 'classic';
@@ -1102,9 +1106,14 @@ export class World {
       if (o) o.userData.perfPart = name;
       return o;
     };
+    const town = LOCATION.layout.bohinj && village();
+    if (town) {
+      const width = this.quality === QUALITY.low ? 256 : this.quality === QUALITY.medium ? 512 : 768;
+      lakeMirror(lake.water, town, this.obstacles.trees, width, waterUniforms);
+    }
     const more = [
       this.ponds,
-      LOCATION.layout.bohinj && part('Ribčev Laz', village()),
+      town && part('Ribčev Laz', town),
       LOCATION.layout.dolomites && part('Stone bridge', viaduct()),
       part('Water', makeReeds()),
       part('Roads and rails', d?.roads && drawRoads(d)),
@@ -1288,7 +1297,7 @@ export class World {
           plainMat: this.#plainWoodMat(),
           closeMat: this.#closeWoodMat(),
         },
-        radius: q.leafy.radius, // (the same as the trees: one fade band)
+        radius: this.crownRadius,
         onDraw: (b, mesh, slot) => (b.drawn = [mesh, slot]),
       }), bushShapes('blob'), 'bush', list);
     } else {
@@ -1396,7 +1405,7 @@ export class World {
     const far = [];
     // Leafy crowns (the costly part on a phone) only near the pilot; solid
     // ones beyond (quality.js `leafy`).
-    const nearR = this.fluffy ? Math.min(q.nearRadius, q.leafy.radius) : q.nearRadius;
+    const nearR = this.fluffy ? Math.min(q.nearRadius, this.crownRadius) : q.nearRadius;
     for (const t of this.obstacles.trees) {
       const d = Math.hypot(t.x, t.z);
       if (d > this.viewDistance) continue;
@@ -1513,7 +1522,7 @@ export class World {
         solidMat: this.#impostorMat(),
         fades: this.changing,
         ground: groundPlane,
-        radius: q.leafy.radius,
+        radius: this.crownRadius,
         // Its species' wood: plain branches with the leafy crown, detailed
         // branches and trunk near the camera.
         wood: {
@@ -1560,7 +1569,7 @@ export class World {
         solidMat: this.#impostorMat(),
         fades: this.changing,
         ground: groundPlane,
-        radius: q.leafy.radius,
+        radius: this.crownRadius,
         wood: {
           closeRadius: q.leafy.close ?? 0,
           plain: (k) => this.#wood('coniferPlain', k, CONIFER_SHAPES[k].sp),

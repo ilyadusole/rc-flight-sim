@@ -10,7 +10,7 @@
 // a Lambert material so it takes the scene's light, haze and mist.
 import { PlaneGeometry, Mesh, MeshLambertMaterial, Color, Vector3, Vector2, Float32BufferAttribute } from 'three';
 import { FLOAT_GLSL, rippleUniforms } from '../view/floatRipples.js';
-import { bohinjReflection } from './bohinj.js';
+import { bohinjReflection } from './lakeMirror.js';
 import { bridge, halfSpan } from '../sim/dolomites.js';
 import { LAKE, LAKE_GLSL, lakeExtent } from '../sim/lake.js';
 import { addTurfRelief } from './relief.js';
@@ -145,6 +145,11 @@ export function makeLake(groundTexture) {
   const mat = new MeshLambertMaterial({ color: LAKE.bohinj ? new Color(.008,.118,.105) : LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
+    if (LAKE.bohinj) {
+      shader.uniforms.lakeView = { value: water.userData.reflection };
+      shader.vertexShader = 'varying vec4 mirrorClip;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nmirrorClip=gl_Position;');
+      shader.fragmentShader = 'varying vec4 mirrorClip; uniform sampler2D lakeView;\n' + shader.fragmentShader;
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWaterWorld;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>

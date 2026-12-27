@@ -21,7 +21,7 @@ import { landmarks, landmarkShapes } from './landmarks.js';
 import { JETTY, jettyAt, jettyPosts } from './jetty.js';
 import { heightAt } from './terrain.js';
 import { lakeQ, LAKE } from './lake.js';
-import { span, villageShapes } from './bohinj.js';
+import { span, villageShapes, groves, gardenSpace } from './bohinj.js';
 import { alpineTrees, bridgeShapes, vaultContact } from './dolomites.js';
 import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
@@ -187,6 +187,15 @@ function makeTrees() {
       [90,-44,14],[78,-39,10],[62,-37,16],[53,-31,13],[39,-34,9]]) {
       trees.push(dressTree({x,y:heightAt(x,z),z,h,conifer:z < -69 || x > 80,rot:rand()*6.28},rand));
     }
+    for (const [cx,cz,r] of groves) {
+      for (let k=0;k<4;k++) {
+        const x = cx + (rand()*2-1)*r, z = cz + (rand()*2-1)*r;
+        if (lakeQ(x,z)<1.14 || !gardenSpace(x,z)) continue;
+        const h = 5 + rand()*10;
+        const conifer = rand() < (z<0 ? .62 : .26);
+        trees.push(dressTree({ x, y:heightAt(x,z), z, h, conifer, rot:rand()*6.28 },rand));
+      }
+    }
     return trees;
   }
   if (LOCATION.layout.dolomites) {
@@ -235,11 +244,22 @@ function makeBushes() {
   let rnd = 78;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
   const out = [];
-  if (LOCATION.layout.dolomites || LOCATION.layout.bohinj) return out;
+  if (LOCATION.layout.dolomites) return out;
   const add = (x, z, h, w) => out.push({
     id: treeId(x, z), x, z, h, w, turn: rand() * Math.PI * 2,
     tint: [0.24 + rand() * 0.05, 0.36 + rand() * 0.12, 0.13 + rand() * 0.05], shape: out.length % 2,
   });
+  if (LOCATION.layout.bohinj) {
+    for (const [cx,cz,r] of groves) {
+      const angle = rand()*Math.PI;
+      for (let k=-1;k<=1;k++) {
+        const x = cx + Math.cos(angle)*k*1.8 + rand();
+        const z = cz + Math.sin(angle)*k*1.8 + rand() - .4*r;
+        if (lakeQ(x,z)>1.08 && gardenSpace(x,z)) add(x,z,.9+rand()*1.7,1+rand());
+      }
+    }
+    return out;
+  }
   if (LOCATION.data) {
     const p = LOCATION.data.bushes;
     const clear = LOCATION.layout.noTrees ?? []; // (nor bushes)

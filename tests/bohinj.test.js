@@ -43,3 +43,22 @@ it.each([-9,9,0])('approaches Janezov most from the lake at z=%i', z => {
     expect(ac.position.x).toBeGreaterThan(4);
   }
 });
+
+it('keeps the churchyard wall and coping off the road and the gate open', async () => {
+  const { yard, roadHalf, wallX } = await import('../src/sim/bohinj.js');
+  for (const [x,,width] of yard) expect(x-width/2-.06).toBeGreaterThan(roadHalf);
+  const { obstacles } = env;
+  const hits = (x,z) => obstacles.near(x,z,1).filter(s =>
+    s.name === 'the churchyard wall' && obstacles.constructor.test(s,x,.7,z));
+  for (let z=-80; z<-39; z+=.25) expect(hits(roadHalf,z)).toHaveLength(0);
+  expect(hits(wallX,-61)).toHaveLength(1);
+  expect(hits(wallX,-51)).toHaveLength(0);
+});
+
+it('keeps the village planting out of the grass launch lanes', () => {
+  const plants = [...env.obstacles.bushes,...env.obstacles.trees];
+  for (const [x,z,l] of [[-75,121,52],[18,-141,28],[156,-114,28]]) {
+    const blocked = plants.filter(p => Math.abs(p.x-x)<l+2 && Math.abs(p.z-z)<10);
+    expect(blocked).toEqual([]);
+  }
+});

@@ -1,6 +1,6 @@
 import { SCAN_GLSL, villageUniform } from './scans.js';
 import { Float32BufferAttribute, ExtrudeGeometry, Matrix4, Mesh, MeshLambertMaterial, Shape } from 'three';
-import { span, houses, quay } from '../sim/bohinj.js';
+import { span, houses, quay, yard, wallX, roadHalf } from '../sim/bohinj.js';
 import { Solids } from './solids.js';
 import { addCloudShadows } from './clouds.js';
 import { addSnowCover } from './snow.js';
@@ -44,8 +44,9 @@ function bridge(s) {
   s.at.identity();
   // Stone retaining wall below the churchyard and the landing.
   for (const [x,z,d] of quay) {
-    s.box(x,-3,z,2,5.5,d,'#998b76');
-    s.box(x,-.32,z,2.15,.17,d,'#b7ae9e');
+    const width = -roadHalf-x;
+    s.box(x+width/2,-3,z,width,5.82,d,'#998b76');
+    s.box(x+width/2,-.04,z,width,.15,d,'#b7ae9e');
   }
 }
 
@@ -97,11 +98,57 @@ function church(s) {
   s.bar([12,27.8,-49],[12,29.6,-49],.064,'#967539');
   s.box(12,29,-49,.1,.1,1.13,'#967539');
   s.ball(12,27.93,-49,.26,'#e7b64c');
-  for (const sign of [-1,1]) {
-    s.box(10+sign*11,.45,-60,.55,1.5,39,'#e3ddc3');
-    s.box(10+sign*11,1.24,-60,.7,.18,39,slate);
-    s.box(10,.45,-60+sign*19.5,22,1.5,.55,'#e3ddc3');
+  for (const [x,z,w,d] of yard) {
+    s.box(x,.59,z,w,1.18,d,'#e3ddc3');
+    s.box(x,1.25,z,w+.12,.16,d+.12,slate);
   }
+  for (const z of [-53,-48.5]) {
+    s.box(wallX,.95,z,.6,1.9,.58,plaster);
+    s.box(wallX,1.95,z,.78,.16,.78,slate);
+  }
+  s.box(6,.025,-50.75,6,.05,3.8,'#c1b39d');
+  s.box(3.38,.04,-60,.76,.08,43,'#b8ae99');
+}
+
+function chalet(s,[x,z,w,d,h],i) {
+  const timber = ['#583626','#774d32','#554135'][i%3];
+  const stucco = ['#f8e9d4','#ead6b1','#f6eee3','#c99c76','#fff7df'][i%5];
+  const roof = [slate,'#854431','#6e5142',slate][i%4];
+  const turn = i%3 === 2;
+  const half = turn ? w : d, length = turn ? d : w;
+  s.at.makeRotationY(turn ? 0 : Math.PI/2).setPosition(x,0,z);
+  gable(s,0,0,2*half,2*length,h,3.6,stucco,roof);
+  s.box(1.8,h+2.45,2,.84,3,.9,plaster);
+  s.box(1.8,h+4,2,1,.2,1.1,slate);
+  // Projecting timber balconies, shuttered end windows and attic vents.
+  for (const side of [-1,1]) {
+    const end = side*(length+.08);
+    s.box(0,1.25,end,1.55,2.5,.17,timber);
+    s.box(0,h+.83,end,1.22,1.32,.17,dark);
+    for (const a of [-1,1]) {
+      const u = a*half*.57;
+      s.box(u,1.72,end,1.45,1.58,.17,'#384245');
+      s.box(u,h-1.36,end,1.45,2.23,.17,dark);
+      for (const k of [-1,1]) s.box(u+k*.96,1.72,end,.4,1.69,.21,timber);
+    }
+    s.box(0,h-2.42,end+side*.56,half*1.8,.21,1.48,timber);
+    s.box(0,h-1.89,end+side*1.22,half*1.8,.88,.16,timber);
+    s.box(0,h-1.4,end+side*1.22,half*1.83,.12,.23,'#996e46');
+    if (i%3!==1) s.box(0,h-1.77,end+side*1.4,half*.93,.26,.28,i%2?'#b23c40':'#bf572f');
+  }
+  // Hotel galleries run along the long faces overlooking the lake.
+  if (h >= 7) for (const a of [-1,1]) {
+    for (let floor=h-2.8; floor>2; floor-=2.8) {
+      s.box(a*(half+.65),floor,0,1.55,.22,length*2,timber);
+      s.box(a*(half+1.36),floor+.55,0,.14,.89,length*2,timber);
+      for (let k=-2;k<=2;k++) {
+        const v = k*length*.38;
+        s.box(a*(half+.06),floor+1.09,v,.18,1.96,1.42,'#293535');
+        s.box(a*(half+1.45),floor+.95,v,.31,.26,1.6,k%2?'#a43632':'#ab493b');
+      }
+    }
+  }
+  s.box(0,.012,0,2*half+2,.024,2*length+3,'#ae9d83');
 }
 
 // Tag each solid with a scan layer, tile size in metres and relief ratio.
@@ -156,41 +203,23 @@ export function village() {
   bridge(s);
   s.masonry = false;
   church(s);
-  houses.forEach(([x,z],i)=>{
-    s.at.makeRotationY(Math.PI/2).setPosition(x,0,z);
-    gable(s,0,0,9,14,6,3.6,['#f2dec1','#d7c7ac','#fffbe1'][i%3],['#854431',slate,'#6e5142'][i%3]);
-    s.box(2,8,3,.86,3,.9,plaster);
-    s.box(4.8,3.6,0,1.6,.25,12,dark);
-    for (let j=-10;j<=10;j++) s.box(5.52,4.1,j*.56,.12,1,.49,'#704d35');
-  });
+  houses.forEach((home,i) => chalet(s,home,i));
   s.at.identity();
-  s.box(0,.02,-135,6,.04,222,'#817e78');
-  s.box(0,.02,47,6,.04,46,'#817e78');
+  s.box(0,.02,-135,2*roadHalf,.04,222,'#817e78');
+  s.box(0,.02,110,6,.04,172,'#817e78');
+  // Narrow lanes linking the two rows behind the waterfront.
+  s.box(49,.015,125,98,.03,4,'#817e78');
+  s.box(72,.015,183,144,.03,4,'#817e78');
+  s.box(73,.015,154,4,.03,58,'#817e78');
+  s.box(142,.015,166,4,.03,34,'#817e78');
   s.box(77,.02,94,185,.04,7,'#817e78',[0,-.56,0]);
+  // Pavement, footpaths and a few links between the village lanes.
+  s.box(4.08,.05,114,2,.1,161,'#bab1a3');
+  s.box(33,.014,98,2,.028,54,'#bbaa92');
+  s.box(97,.014,70,2,.028,66,'#bbaa92');
+  s.box(131,.014,87,3,.028,76,'#bbaa92',[0,-.56,0]);
+  s.box(77,.014,94,185,.028,10,'#afa89b',[0,-.56,0]);
   const mesh = new Mesh(s.geometry(),material());
   mesh.receiveShadow = mesh.castShadow = true;
   return mesh;
 }
-
-// Approximate the reflected elevation of the village along the east bank.
-// Uses the perturbed reflection ray so wind and floats break up the image.
-export const bohinjReflection = `
-  float dx = abs(r.x)<.001 ? .001 : r.x;
-  float along = (-sign(dx)*4.-xz.x)/dx;
-  vec2 hit = vWaterWorld.zy + r.zy*along;
-  float b = abs(hit.x);
-  if (along>0. && b<24. && hit.y<1. && length(vec2(b-9.,hit.y+11.))>10.)
-    sky = vec3(.23,.205,.17);
-  float churchRay = (9.-xz.x)/dx;
-  vec2 wall = vWaterWorld.zy + r.zy*churchRay;
-  float tower = abs(wall.x+49.);
-  if (churchRay>0. && xz.x<0. && wall.x < -24. && wall.x > -96. && wall.y <= 0.)
-    sky=vec3(.17,.157,.125);
-  if (churchRay>0. && wall.y>0. && xz.x<0.) {
-    if (abs(wall.x+61.)<12. && wall.y<11.) sky=wall.y<5. ? vec3(.51,.44,.34) : vec3(.12,.11,.1);
-    if (tower<3. && wall.y<19.) sky=vec3(.73,.69,.6);
-    if (tower<1.9 && wall.y>14. && wall.y<17.) sky=vec3(.14,.1,.08);
-    if (tower<3.6-.34*(wall.y-19.) && wall.y>19.) sky=vec3(.082,.078,.065);
-  }
-  body *= .52+.48*smoothstep(3.,6.,abs(xz.x)+max(0.,abs(xz.y)-23.));
-`;
