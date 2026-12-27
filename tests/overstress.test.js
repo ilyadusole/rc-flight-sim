@@ -45,9 +45,23 @@ it('keeps every stock model intact during a moderate-speed pull and a roll', () 
   }
 });
 
+it('takes full elevator at a quarter over its own top speed, on every model', () => {
+  for (const { id } of AIRCRAFT) {
+    const ac = new Aircraft(getAircraft(id).def, { ground });
+    ac.resetInAir(start, 0, 15);
+    ac.assistMode = 'off';
+    ac.throttleActual = 1;
+    for (let t = 0; t < 10; t += 1 / 60) {
+      ac.controls = { pitch: Math.max(-1, Math.min(1, -0.12 * ac.velocity.y - 0.02 * (ac.position.y - 300))), roll: 0, yaw: 0, throttle: 1 };
+      ac.update(1 / 60);
+    }
+    for (const pitch of [1, -1]) expect(fly(id, ac.airspeed * 1.25, { pitch }).damage, `${id} ${pitch}`).toEqual({});
+  }
+}, 30000);
+
 it('bends the EasyStar before the Kestrel and repairs the wing and peak on reset', () => {
-  const glider = fly('multiplex-easystar', 20);
-  const aerobat = fly('kestrel-3d', 20);
+  const glider = fly('multiplex-easystar', 22.5);
+  const aerobat = fly('kestrel-3d', 22.5);
   expect(glider.crashed).toBe(false);
   expect(glider.damage.wingL).toBeGreaterThan(0);
   expect(aerobat.damage).toEqual({});
@@ -59,7 +73,7 @@ it('bends the EasyStar before the Kestrel and repairs the wing and peak on reset
 });
 
 it('breaks only the overloaded side and emits one debris event without breaking the prop', () => {
-  const ac = fly('multiplex-easystar', 22, { roll: 0.5 });
+  const ac = fly('multiplex-easystar', 27, { roll: 0.5 });
   expect(ac.crashReason).toBe('Left wing overstress');
   expect([...ac.broken]).toEqual(['wingL']);
   expect(ac.breakEvents.map(e => e.part)).toEqual(['wingL']);
@@ -69,7 +83,7 @@ it('breaks only the overloaded side and emits one debris event without breaking 
 });
 
 it('retains negative G and bends down on a high-speed push', () => {
-  const ac = fly('kestrel-3d', 24, { pitch: -1 });
+  const ac = fly('kestrel-3d', 28, { pitch: -1 });
   expect(ac.loads.peakG).toBeLessThan(-9);
   expect(ac.damage.wingR).toBeLessThan(0);
   expect(ac.surfaces.find(s => s.part === 'wingR').damage).toBeGreaterThan(0);
@@ -90,7 +104,7 @@ it('keeps measuring with failures disabled and rejects isolated spikes', () => {
 it('keeps stock spar strength under mass tuning and agrees at two step sizes', () => {
   const def = getAircraft('multiplex-easystar').def;
   expect(tunedDef(def, { mass: 900 }).wingStrength).toEqual(def.wingStrength);
-  const slow = fly('multiplex-easystar', 18, { step: 1 / 300 });
-  const fast = fly('multiplex-easystar', 18);
+  const slow = fly('multiplex-easystar', 21.5, { step: 1 / 300 });
+  const fast = fly('multiplex-easystar', 21.5);
   expect(Math.abs(slow.damage.wingR - fast.damage.wingR)).toBeLessThan(0.05);
 });

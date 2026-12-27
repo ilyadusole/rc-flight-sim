@@ -20,7 +20,9 @@ const G = 9.81;
 // Far beyond what any of the models can do: only a numerical blow-up gets here.
 const MAX_SPEED = 120; // m/s
 const MAX_SPIN = 60; // rad/s
+const FLOWN_ON = 1.5; // s in the clear after a knock: it's flying on
 const AXES = ['roll', 'pitch', 'yaw'];
+const PARTS = { wheelL: 'Left wheel', wheelR: 'Right wheel', tailwheel: 'Tail wheel', wingL: 'Left wing', wingR: 'Right wing', tail: 'Tail', fin: 'Fin', nose: 'Nose', prop: 'Prop' };
 // Extra profile drag per rad² of aileron deflection, [trailing edge down, up].
 const AILERON_DRAG = [0.08, 0.015];
 
@@ -120,7 +122,6 @@ export class Aircraft {
     prepareAirframe(this);
     this.broken = new Set();
     this.damage = {};
-    this.damageLabel = '';
     this.breakEvents = []; // drained by the renderer to spawn debris
     this.drive = driveParameters(def);
     this.motorTemp = this.escTemp = 20;
@@ -193,7 +194,10 @@ export class Aircraft {
 
     this.crashed = false;
     this.crashReason = '';
+    this.touched = -1; // when it last hit or rested on anything (this.time)
     this.propBroken = false;
+    /** What's been damaged, oldest first, one for each part: { part, text, at (this.time), severity }. */
+    this.notices = [];
     /**
      * Things hit, for their sounds (src/audio/engine.js takes them):
      * { kind, speed (m/s) }, kind: 'ground' | 'wheel' | 'wood' | 'hard' |
@@ -322,7 +326,8 @@ export class Aircraft {
     flexWings(this, 0, 0, 0);
     this.broken.clear();
     this.damage = {};
-    this.damageLabel = '';
+    this.notices.length = 0;
+    this.touched = -1;
     for (const c of this.collisionPoints) c.cell = null;
     this.breakEvents.length = 0;
     this.impacts.length = 0;
@@ -359,9 +364,38 @@ export class Aircraft {
   }
 
   crash(reason) {
-    if (this.crashed) return;
+    if (this.crashed && !this.flyingOn) return;
     this.crashed = true;
     this.crashReason = reason;
+    this.touched = this.time;
+  }
+
+  /**
+   * Is it still flying after what was called a crash (clipping a branch,
+   * say)? In the clear for a while, both wings and the tail on, and not just
+   * falling.
+   */
+  get flyingOn() {
+    return this.crashed && !this.onGround && !this.onWater && this.time - this.touched > FLOWN_ON
+      && !['wingL', 'wingR', 'tail'].some((p) => this.broken.has(p))
+      && this.airspeed > 5 && this.velocity.y > -0.5 * this.airspeed;
+  }
+
+  /** Not a crash after all, if it's flying on: so the next one counts. */
+  flyOn() {
+    if (!this.flyingOn) return;
+    this.crashed = false;
+    this.crashReason = '';
+  }
+
+  /** Something was damaged: told once for each part, and again when it gets much worse. */
+  #notice(part, text, severity) {
+    const k = this.notices.findIndex((n) => n.part === part);
+    if (k >= 0) {
+      if (severity < this.notices[k].severity + 0.25) return;
+      this.notices.splice(k, 1);
+    }
+    this.notices.push({ part, text, at: this.time, severity });
   }
 
   // Estimate permanent damage from the normal impact energy relative to
@@ -369,12 +403,12 @@ export class Aircraft {
   // repeated solver steps cannot multiply the damage from one impact.
   #strike(c, speed) {
     const onset = 0.65;
-    if (this.crashed || !c.crashSpeed || speed <= onset * c.crashSpeed) return;
+    if ((this.crashed && !this.flyingOn) || !c.crashSpeed || speed <= onset * c.crashSpeed) return;
     const ratio = speed / c.crashSpeed;
     this.setDamage(c.part, (ratio * ratio - onset ** 2) / (1 - onset ** 2));
   }
 
-  setDamage(part, severity) {
+  setDamage(part, severity, why = '') {
     // A negative wing value records a downward bend. The aerodynamic
     // penalty depends on magnitude, independent of the direction.
     if (!(Math.abs(severity) > Math.abs(this.damage[part] ?? 0))) return;
@@ -390,9 +424,7 @@ export class Aircraft {
       }
     } else return;
     this.damage[part] = Math.sign(severity) * amount;
-    const gear = this.def.floats ? 'float' : 'gear';
-    const names = { wheelL: `L ${gear}`, wheelR: `R ${gear}`, wingL: 'L wing', wingR: 'R wing' };
-    this.damageLabel = Object.keys(this.damage).map(key => names[key]).join(' · ');
+    this.#notice(part, `${this.#partName(part)} ${part.startsWith('wing') && !why ? 'damaged' : 'bent'}${why}`, amount);
   }
 
   /**
@@ -429,9 +461,15 @@ export class Aircraft {
   #detach(part, speed) {
     if (!part || this.broken.has(part)) return;
     this.broken.add(part);
+    this.#notice(part, `${this.#partName(part)} ${part === 'prop' ? 'broken' : 'broken off'}`, 2);
     if (part === 'prop') this.propBroken = true;
     this.breakEvents.push({ part, speed });
     this.#impact(part === 'prop' ? 'prop' : 'crunch', speed);
+  }
+
+  #partName(part) {
+    const name = PARTS[part] ?? 'Part';
+    return this.def.floats ? name.replace('wheel', 'float') : name;
   }
 
   #overload(part, ratio, moment) {
@@ -442,7 +480,7 @@ export class Aircraft {
       this.crash(part === 'wingL' ? 'Left wing overstress' : 'Right wing overstress');
       this.#detach(part, 4);
     } else {
-      this.setDamage(part, Math.sign(moment) * (ratio - 1) / 0.5);
+      this.setDamage(part, Math.sign(moment) * (ratio - 1) / 0.5, ': too much G');
     }
   }
 
@@ -698,8 +736,9 @@ export class Aircraft {
     // gravity before projection, retaining gear, thrust and tow forces.
     const up = _tmp.copy(_yAxis).applyQuaternion(q);
     const normalG = this.held ? up.y : fWorld.dot(up) / (this.mass * G) + up.y;
-    const flying = !this.held && !this.onGround && !this.crashed;
-    if (!this.crashed) this.loads.update(dt, normalG, leftMoment, rightMoment, def.wingStrength, flying);
+    const down = this.crashed && !this.flyingOn;
+    const flying = !this.held && !this.onGround && !down;
+    if (!down) this.loads.update(dt, normalG, leftMoment, rightMoment, def.wingStrength, flying);
     if (flying && this.wingOverstress) {
       this.#overload('wingL', this.loads.left, this.loads.leftMoment);
       this.#overload('wingR', this.loads.right, this.loads.rightMoment);
@@ -873,6 +912,7 @@ export class Aircraft {
           // gets through them before they bring it down.
           const sparse = hit.sparse ?? 0;
           this.inFoliage = true;
+          this.touched = this.time;
           this.foliageSpeed = Math.max(this.foliageSpeed, _vt.length());
           if (c.type === 'prop' && this.#propTurning) this.#propHit(_vt.length());
           if (_vt.length() > 4) this.#branch(c, px, py, pz, _vt.length());
@@ -882,6 +922,7 @@ export class Aircraft {
           }
           _f.copy(_vt).multiplyScalar(-cFoliage * (1 - 0.6 * sparse));
         } else {
+          this.touched = this.time;
           _n.set(hit.nx, hit.ny, hit.nz);
           const vn = _vt.dot(_n);
           // (Its sound: wood, metal or anything else hard.)
@@ -1070,6 +1111,7 @@ export class Aircraft {
       mBody.add(_tmp.crossVectors(c.pos, _tmp));
     }
     this.onGround = any;
+    if (any) this.touched = this.time;
   }
 
   /**
