@@ -9,6 +9,7 @@ import { CAMERA_LABELS } from '../view/cameras.js';
 import { AIRCRAFT, getAircraft } from '../aircraft/index.js';
 import { formatHours } from '../world/sun.js';
 import { formatDay } from '../world/seasons.js';
+import { launchNames, skiStrips } from '../sim/skiLaunch.js';
 import { listedLocations, LOCATION } from '../sim/location.js';
 import { QUALITY, DISTANCES, GRASS_RANGES, grassRange, qualityPreset } from '../world/quality.js';
 import { googleSessions } from '../world/googleTiles.js';
@@ -157,7 +158,9 @@ export class Panel {
         el('div', { class: 'fly-col' },
           sub('Flying field'),
           this.#pick('location', Object.fromEntries(listedLocations(LOCATION.id).map((l) => [l.id, l.name]))),
-          el('p', { class: 'hint' }, LOCATION.data?.ski ? LOCATION.summary : 'Changing field reloads the simulator.'),
+          LOCATION.data?.ski ? sub('Launch site') : null,
+          LOCATION.data?.ski ? this.#pick('skiLaunch', launchNames) : null,
+          el('p', { class: 'hint' }, LOCATION.data?.ski ? (skiStrips[this.settings.skiLaunch]?.hint ?? LOCATION.summary) : 'Changing field reloads the simulator.'),
           sub('Challenge'),
           el('div', { class: 'pair' },
             this.#pick('challenge', Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, m.title]))),
@@ -179,7 +182,7 @@ export class Panel {
           (() => {
             const has = !!this.opts.hasSavedSpot?.();
             const shown = this.settings.startMode === 'saved' && !has ? 'runway' : this.settings.startMode;
-            return this.#pick('startMode', { runway: LOCATION.data?.ski ? (entry.def.handLaunch ? 'Hand launch downhill' : 'On the treeline strip') : 'On the runway', air: 'In the air (30 m)', saved: 'Saved position' }, has ? [] : ['saved'], shown);
+            return this.#pick('startMode', { runway: LOCATION.data?.ski ? (entry.def.handLaunch ? 'Hand launch' : 'On the strip') : 'On the runway', air: 'In the air (30 m)', saved: 'Saved position' }, has ? [] : ['saved'], shown);
           })(),
           el('p', { class: 'hint' }, this.opts.savedSpotText?.() ?? ''),
           ...this.#aiRows(sub),

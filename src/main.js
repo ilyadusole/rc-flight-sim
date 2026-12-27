@@ -1,4 +1,5 @@
 import { WebGLRenderer, ACESFilmicToneMapping, PCFSoftShadowMap, SRGBColorSpace, Vector3, Box3 } from 'three';
+import { skiStrips } from './sim/skiLaunch.js';
 import { skiStart } from './sim/ski.js';
 import { Aircraft } from './sim/aircraft.js';
 import { physicsGround as ground, setSnowCover, bareSurfaceAt, SURFACES } from './sim/terrain.js';
@@ -321,6 +322,8 @@ function syncUrl() {
   const q = new URLSearchParams(location.search);
   q.set('field', LOCATION.id);
   q.set('plane', entry.id);
+  if (LOCATION.data?.ski) q.set('launch', settings.skiLaunch);
+  else q.delete('launch');
   const ch = MODES[settings.challenge] && settings.challenge !== 'none' ? settings.challenge : null;
   for (const k of ['challenge', 'level', 'minutes']) q.delete(k);
   if (ch) {
@@ -472,6 +475,7 @@ function savePosition() {
     const p = aircraft.position;
     spot = { kind: 'air', x: p.x, y: p.y, z: p.z, h: headingOf(aircraft.orientation), speed: Math.max(8, aircraft.velocity.length()) };
   }
+  if (LOCATION.data?.ski) spot.launch = settings.skiLaunch;
   settings.startSpots ||= {};
   settings.startSpots[LOCATION.id] = { saved: spot };
   settings.startMode = 'saved';
@@ -564,6 +568,12 @@ function resetAircraft() {
   rig.walk.x = rig.walk.z = 0; // back at your spot on the flight line
   // Start: Saved position, if there is one here.
   let saved = settings.startMode === 'saved' ? savedSpot() : null;
+  const strip = slope && skiStrips[saved ? saved.launch : settings.skiLaunch];
+  if (strip) {
+    const [px, pz] = pilotSpot();
+    rig.walk.x = strip.x - px;
+    rig.walk.z = strip.z - pz;
+  }
   if (settings.startMode === 'saved' && !saved && !noSavedSaid) {
     toast('No saved position here yet. Press X where you want to start.');
     noSavedSaid = true;
@@ -600,7 +610,7 @@ function resetAircraft() {
       input.setThrottle(0.5);
     } else aircraft.resetOnGround(x, z, h);
   } else if (slope && !saved && settings.startMode === 'air') {
-    const { x, y, z, h } = skiStart(lane, true);
+    const { x, y, z, h } = skiStart(lane, true, settings.skiLaunch);
     aircraft.resetInAir(new Vector3(x, y, z), h, 14);
     input.setThrottle(0.5);
   } else if (settings.startMode === 'air') {
@@ -628,14 +638,15 @@ function resetAircraft() {
       rig.walk.z = mine.wz;
       hold(ex + mine.wx, ez + mine.wz, mine.h);
     } else {
-      hold(ex, ez, slope ? heading : clearHeading(ex, ez, heading));
+      if (strip) hold(ex + rig.walk.x, ez + rig.walk.z, Math.PI / 2);
+      else hold(ex, ez, slope ? heading : clearHeading(ex, ez, heading));
     }
   } else if (saved) {
     // Your saved start position here (on the ground; or, saved with a
     // hand-launch model, on the ground where it was in your hand).
     aircraft.resetOnGround(saved.x, saved.z, saved.h);
   } else if (slope) {
-    const { x, z, h } = skiStart(lane, false);
+    const { x, z, h } = skiStart(lane, false, settings.skiLaunch);
     aircraft.resetOnGround(x, z, h);
   } else if (LOCATION.layout.takeoff) {
     // The site's own take-off spot and direction (side by side in multiplayer).
@@ -844,6 +855,12 @@ const panel = new Panel(document.getElementById('panel'), {
     if (key === 'mpName') {
       settings.mpName = value || settings.mpName;
       mp.setInfo(settings.mpName, entry.id);
+    }
+    if (key === 'skiLaunch') {
+      settings.startMode = 'runway';
+      syncUrl();
+      resetAircraft();
+      panel.render();
     }
     if (key === 'losZoom') settings.losZoom = Number(value);
     applySettings();

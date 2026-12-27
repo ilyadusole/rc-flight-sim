@@ -21,6 +21,7 @@ import { landmarks, landmarkShapes } from './landmarks.js';
 import { JETTY, jettyAt, jettyPosts } from './jetty.js';
 import { heightAt } from './terrain.js';
 import { lakeQ, LAKE } from './lake.js';
+import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
 import { trunkThickness, coniferBase, coniferWidth } from '../world/species.js';
 import { LOCATION, clubAngle, clubToWorld, inMown } from './location.js';
@@ -93,7 +94,8 @@ function realTrees() {
     const area = (L.treeSpecies ?? []).find((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1);
     if (!conifer && (species || area)) t.species = species ?? area.species;
     t.id = treeId(x, z); // (as surveyed, whatever it's moved by: edits go by it)
-    trees.push(t);
+    // Cull after dressing so the remaining trees keep their seeded appearance.
+    if (!d.ski || !clearForFlight(x, z)) trees.push(t);
   }
   const stand = besideBuildings(trees.splice(0), d.buildings ?? []);
   for (const t of stand) t.y = heightAt(t.x, t.z);

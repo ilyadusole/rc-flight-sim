@@ -7,6 +7,7 @@
 // the site has them baked (`far`: mountains), into the real country round
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
+import { strips, onStrip } from './skiLaunch.js';
 import { lakeCarve } from './lake.js';
 import { inRiver, roadAt, withRiver } from './routes.js';
 
@@ -171,6 +172,13 @@ function realHeight(x, z) {
     const s = Math.min(1, Math.hypot(dx, dz) / f.fade);
     h *= s * s * (3 - 2 * s);
   }
+  if (LOCATION.data?.ski) for (const strip of strips) {
+    const dx = Math.max(0, Math.abs(x - strip.x) - strip.halfWidth);
+    const dz = Math.max(0, z - strip.z - 8, strip.z - strip.length - z);
+    if (dx >= 24 || dz >= 24) continue;
+    const t = Math.min(1, Math.hypot(dx, dz) / 24);
+    h = strip.level + (h - strip.level) * t * t * (3 - 2 * t);
+  }
   return h;
 }
 
@@ -296,7 +304,7 @@ export function bareSurfaceAt(x, z) {
   const cx = x * CLUB_COS + z * CLUB_SIN;
   const cz = -x * CLUB_SIN + z * CLUB_COS;
   // (The groomed strip, while there's snow to groom: meadow in the summer.)
-  if (LOCATION.data?.ski && inRect(RUNWAY, cx, cz)) return snowySurfaces ? SURFACES.piste : SURFACES.runway;
+  if (LOCATION.data?.ski && (inRect(RUNWAY, cx, cz) || onStrip(x, z))) return snowySurfaces ? SURFACES.piste : SURFACES.runway;
   if (RUNWAY.style !== 'none' && inRect(RUNWAY, cx, cz)) return RUNWAY.style === 'cricket' ? SURFACES.pitch : SURFACES.runway;
   if (PILOT_PAD && inRect(PILOT_PAD, cx, cz)) return SURFACES.pad;
   const road = roadAt(x, z);

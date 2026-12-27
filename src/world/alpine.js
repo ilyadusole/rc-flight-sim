@@ -13,6 +13,7 @@
 import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, MeshLambertMaterial, Object3D, Vector3,
 } from 'three';
+import { onStrip } from '../sim/skiLaunch.js';
 import { LOCATION, inField, worldToClub } from '../sim/location.js';
 import { heightAt, normalAt, RUNWAY } from '../sim/terrain.js';
 import { roadAt } from '../sim/routes.js';
@@ -214,7 +215,7 @@ export class AlpineScatter {
     const pick = rnd();
     const rock = pick < 0.9 * Math.max(0, stony - 0.66);
     if (!rock && pick > 2.6 * Math.max(0, bushy - 0.74)) return null;
-    if (inField(x, z) || roadAt(x, z) || this.piste(x, z)) return null;
+    if ((LOCATION.data?.ski && onStrip(x, z, 2)) || inField(x, z) || roadAt(x, z) || this.piste(x, z)) return null;
     const [cx, cz] = worldToClub(x, z);
     if (Math.abs(cx - RUNWAY.x) < RUNWAY.length / 2 + 12 && Math.abs(cz - RUNWAY.z) < RUNWAY.width / 2 + 6) return null;
     if (this.buildings.some((b) => x > b.x0 - 1 && x < b.x1 + 1 && z > b.z0 - 1 && z < b.z1 + 1 && insideFootprint(b, x, z))) return null;
