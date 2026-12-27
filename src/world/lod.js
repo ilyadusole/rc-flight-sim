@@ -9,12 +9,20 @@ import { LEAF_ROWS } from './fluffy.js';
 
 const _c = new Color();
 /**
- * The cross-fade: when a tree changes between leafy and its picture, both
- * are drawn for FADE_TIME seconds, each in a complementary scatter of
- * pixels that shifts from one to the other (addLodFade), so it fades
- * rather than pops. At rest nothing is faded.
+ * The change between a tree's picture and its leafy crown, over FADE_TIME
+ * seconds: the picture is blended smoothly away over the top of the leafy
+ * crown, which stays solid (blended itself, its leaves would all show
+ * through one another). The leafy crown arrives while the picture still
+ * hides it: only what sticks out past the picture's outline is seen to
+ * come, pixel by pixel. Changing back is the same in reverse.
  */
-export const FADE_TIME = 1.0;
+export const FADE_TIME = 1.4;
+/** The leafy crown has arrived by this share of the time; from here the picture goes. */
+const HIDDEN = 0.3;
+/** At most this many trees (or bushes) are blended at once (more: they just change). */
+export const FADE_MOST = 400;
+/** When a tree last changed, if it isn't changing: long ago. */
+const LONG_AGO = -1e9;
 /** The clock the fades run by (seconds), shared by every faded material. */
 export const lodFadeUniforms = { uLodTime: { value: 0 } };
 
@@ -70,32 +78,68 @@ export function addCloseSwitch(material, near) {
 const now = () => performance.now() / 1000;
 
 /**
- * Fade a material's instances by their aLod attribute: when they started
- * fading in (positive), or out (negative). `far` for the pictures, whose
- * pixel scatter is the leafy ones' opposite.
+ * Draw a material's instances by their aLod attribute: when they started
+ * fading in (positive), or out (negative). `part`:
+ *   'leafy'    the leafy crowns and their branches
+ *   'picture'  the pictures at rest (left out while they change)
+ *   'blend'    the pictures changing, see-through, drawn over the leafy ones;
+ *              `bushes`: the shapes [first, last] that stand in the ground
  */
-export function addLodFade(material, far) {
+export function addLodFade(material, part, bushes = [1, 0]) {
+  if (part === 'blend') {
+    material.transparent = true;
+    material.depthWrite = false;
+    material.alphaToCoverage = false;
+    material.alphaTest = 0;
+  }
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prev?.(shader, renderer);
     Object.assign(shader.uniforms, lodFadeUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLod;\nvarying float vLodKeep;\nuniform float uLodTime;')
+      .replace('#include <common>', '#include <common>\nattribute float aLod;\nflat out float vLodKeep;\nuniform float uLodTime;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
+          // How far through the change to leafy it is (from leafy: backwards).
           float t = clamp((uLodTime - abs(aLod)) / ${FADE_TIME.toFixed(2)}, 0.0, 1.0);
-          vLodKeep = aLod >= 0.0 ? t : 1.0 - t;
+          ${part === 'leafy'
+            ? `vLodKeep = clamp((aLod >= 0.0 ? t : 1.0 - t) / ${HIDDEN.toFixed(2)}, 0.0, 1.0);`
+            : part === 'picture' // at rest: changed to a picture a while ago, or not yet begun to change
+              ? 'vLodKeep = aLod >= 0.0 ? step(1.0, t) : 1.0 - step(0.0, uLodTime + aLod);'
+              : `vLodKeep = t >= 1.0 ? 0.0 : 1.0 - smoothstep(${HIDDEN.toFixed(2)}, 1.0, aLod >= 0.0 ? 1.0 - t : t);`}
         }`);
+    if (part === 'picture') {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <project_vertex>', 'if (vLodKeep < 0.5) transformed = vec3(0.0);\n#include <project_vertex>');
+    }
+    if (part === 'blend') {
+      // Drawn as if it stood in front of the whole crown, not through its middle.
+      shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        #ifdef USE_INSTANCING
+        {
+          float reach = 1.4 * length(instanceMatrix[0].xyz);
+          vec4 front = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(0.7, reach / max(length(mvPosition.xyz), 0.01))), 1.0);
+          gl_Position.z = front.z / front.w * gl_Position.w;
+          // (Its foot still in the ground: at -0.9 in a bush's own space.)
+          vAboveGround = aShape > ${(bushes[0] - 0.5).toFixed(1)} && aShape < ${(bushes[1] + 0.5).toFixed(1)} ? (mat3(instanceMatrix) * transformed).y / length(instanceMatrix[1].xyz) + 0.9 : 1.0;
+        }
+        #endif`)
+        .replace('#include <common>', '#include <common>\nvarying float vAboveGround;');
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vLodKeep;')
-      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-        if (vLodKeep < 0.999) {
-          float n = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
-          ${far ? 'if (1.0 - n > vLodKeep) discard;' : 'if (n >= vLodKeep) discard;'}
-        }`);
+      .replace('#include <common>', `#include <common>\nflat in float vLodKeep;${part === 'blend' ? '\nvarying float vAboveGround;' : ''}`);
+    if (part === 'leafy') {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        if (vLodKeep < 0.999 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) >= vLodKeep) discard;`);
+    } else if (part === 'blend') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        if (vLodKeep <= 0.0 || vAboveGround < 0.0) discard;`)
+        .replace('#include <opaque_fragment>', 'diffuseColor.a = clamp(diffuseColor.a, 0.0, 1.0) * vLodKeep;\n#include <opaque_fragment>');
+    }
   };
   const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|lodFade${far ? 'Far' : 'Near'}`;
+  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|lodFade-${part}`;
   material.needsUpdate = true;
   return material;
 }
@@ -291,7 +335,7 @@ export class CrownLod {
     }
     this.nextTier = new Uint8Array(items.length);
     this.isLeafy = items.map(() => false);
-    this.since = items.map(() => -1e4); // when it last changed (long ago: no fade)
+    this.since = items.map(() => LONG_AGO); // when it last changed (long ago: no fade)
     this.fadingUntil = 0;
     this.at = null;
   }
@@ -391,6 +435,8 @@ export class CrownLod {
       if (this.near.length && this.#turned(clip)) this.#fillNear(t, clip);
       return false;
     }
+    // (A jump, to another camera or place: nothing to fade from.)
+    const jumped = !!this.at && Math.hypot(x - this.at[0], z - this.at[1], y - this.at[2]) > this.radius * 0.3;
     if (moved || force) {
       this.at = [x, z, y, zoom];
       this.focus = view ? (this.focus ?? new Vector3()).copy(view.focus) : null;
@@ -433,13 +479,18 @@ export class CrownLod {
       return false;
     }
     this.near.length = 0;
+    if (jumped) this.since.fill(LONG_AGO);
+    let changing = 0;
     for (let i = 0; i < this.items.length; i++) {
       const leafy = !!(this.nextTier[i] & 1);
       // (At the start, or after an edit, everything starts where it is.)
-      if (leafy !== this.isLeafy[i] && !force) {
-        this.since[i] = t;
-        this.fadingUntil = t + FADE_TIME;
+      if (leafy !== this.isLeafy[i] && !force && !jumped) {
+        // Changing back part way: from where it had got to.
+        const left = Math.max(0, FADE_TIME - (t - this.since[i]));
+        this.since[i] = t - left;
+        this.fadingUntil = Math.max(this.fadingUntil, t - left + FADE_TIME);
       }
+      if (t - this.since[i] < FADE_TIME && ++changing > FADE_MOST) this.since[i] = LONG_AGO;
       this.isLeafy[i] = leafy;
       this.isClose[i] = !!(this.nextTier[i] & 2);
       if (this.nextTier[i] || t - this.since[i] < FADE_TIME) this.near.push(i);
@@ -543,7 +594,7 @@ export class CrownLod {
   #fillNear(t, view) {
     const counts = this.leafy.map(() => 0);
     const woodCounts = new Map();
-    const putWood = (mesh, m, i, lod = -1e4) => {
+    const putWood = (mesh, m, i, lod = LONG_AGO) => {
       const slot = woodCounts.get(mesh) ?? 0;
       woodCounts.set(mesh, slot + 1);
       mesh.setMatrixAt(slot, m);
@@ -580,5 +631,65 @@ export class CrownLod {
       m.boundingSphere = this.sphere;
     }
     this.#send(this.leafy, counts);
+    this.#fillFades(t);
+  }
+
+  /** The pictures of those in view that are changing. */
+  #fillFades(t) {
+    this.o.fades?.set(this, this.near.filter((i) => this.shown[i] && t - this.since[i] < FADE_TIME).map((i) => {
+      const [x, z, y] = this.pos[i];
+      const s = this.since[i];
+      return {
+        x, y, z, matrix: this.m[i], color: this.col[i], lod: this.isLeafy[i] ? -s : s, bare: this.bare[i], leafRow: this.leafRow[i],
+        shape: this.solid[this.shape[i]].geometry.attributes.aShape?.array[0] ?? 0,
+      };
+    }), this.at);
+  }
+}
+
+/**
+ * The pictures of all the trees and bushes that are changing, blended over
+ * the leafy ones. They're see-through, so they're drawn furthest first: all
+ * together, whatever their kind or shape.
+ */
+export class ChangingPictures {
+  /** `card`: a picture's card (impostor.js impostorGeometry); `material`: addLodFade's 'blend'. */
+  constructor(card, material, most = FADE_MOST * 3) {
+    const m = this.mesh = new InstancedMesh(card.clone(), material, most);
+    m.setColorAt(0, _c); // (as the pictures)
+    m.count = 0;
+    for (const name of ['aLod', 'aBare', 'aSpecies', 'aShape']) m.geometry.setAttribute(name, new InstancedBufferAttribute(new Float32Array(most), 1));
+    m.renderOrder = -0.4; // after the sky and clouds, before the smoke
+    m.frustumCulled = false; // (only those in view are here)
+    m.raycast = () => {};
+    this.sets = new Map(); // CrownLod -> its trees that are changing
+  }
+
+  clear() {
+    this.sets.clear();
+    this.mesh.count = 0;
+    return this;
+  }
+
+  /** The trees of one CrownLod that are changing, seen from [x, z, y]. */
+  set(lod, list, [cx, cz, cy]) {
+    if (!list.length && !this.sets.get(lod)?.length) return;
+    this.sets.set(lod, list);
+    const all = [...this.sets.values()].flat();
+    for (const e of all) e.d2 = (e.x - cx) ** 2 + (e.y - cy) ** 2 + (e.z - cz) ** 2;
+    all.sort((a, b) => b.d2 - a.d2);
+    const m = this.mesh;
+    const { aLod, aBare, aSpecies, aShape } = m.geometry.attributes;
+    m.count = Math.min(all.length, m.instanceMatrix.count);
+    for (let k = 0; k < m.count; k++) {
+      const e = all[k + all.length - m.count]; // (too many: the nearest)
+      m.setMatrixAt(k, e.matrix);
+      m.setColorAt(k, e.color);
+      aLod.array[k] = e.lod;
+      aBare.array[k] = e.bare;
+      aSpecies.array[k] = e.leafRow;
+      aShape.array[k] = e.shape;
+    }
+    for (const a of [aLod, aBare, aSpecies, aShape, m.instanceMatrix, m.instanceColor]) send(a, m.count);
   }
 }

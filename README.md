@@ -170,7 +170,9 @@ on its windward side. Expect sinking air behind the ridge.
 
 Under **Flying → Aerobatics**, **Wing overstress damage** starts on for
 your aircraft. Switch it off to practise without bending or breaking
-wings from aerodynamic loads. Impact damage still applies. **Show G and
+wings from aerodynamic loads. The wings take full elevator up to about a
+quarter over top level speed; pulling hard out of a faster dive can bend or
+break them. Impact damage still applies. **Show G and
 wing loads** starts off and works independently with the HUD on (H).
 
 - **G** measures acceleration felt along the aircraft's up axis. Expect
@@ -189,14 +191,14 @@ not strengthen the spar. These estimates are for the simulator only.
 
 | Aircraft | Positive limit | Negative limit |
 | --- | ---: | ---: |
-| EasyStar | 4 | −2.8 |
-| AeroScout | 5 | −3.5 |
-| S.E.5a | 5.5 | −3.5 |
-| F-22 | 6 | −4 |
-| Buschtrottel variants | 7 | −5 |
-| Arrows jets, Habu SS and Futura (estimated) | 8 | −5 |
-| Super Cub (wheels or floats) | 5.5 | −3.5 |
-| Kestrel | 10 | −10 |
+| EasyStar | 5.5 | −3.9 |
+| AeroScout | 8.5 | −6 |
+| S.E.5a | 8 | −5.1 |
+| F-22 | 13 | −8.7 |
+| Buschtrottel variants | 11 | −8.6 |
+| Arrows jets, Habu SS and Futura (estimated) | 14 | −8.8 |
+| Super Cub (wheels or floats) | 11 | −7 |
+| Kestrel | 12 | −10 |
 
 The table uses multiples of the stock model's estimated 1 G wing-root
 moment. The G reading at the fuselage can differ from these values.
@@ -503,7 +505,8 @@ Leafy trees and bushes switch to distant pictures according to crown size,
 camera height and zoom. Small hedges switch sooner than mature trees.
 Zooming in restores detail up to the range set by graphics quality.
 Detail reaches a quarter further round the plane you're watching, and less far
-towards the edges of the view.
+towards the edges of the view. As a tree changes, its picture is blended away
+over the solid leafy tree, over about a second and a half.
 The change is visual only. Collisions and wind still use the full scenery.
 
 Barrack Field and High School Field scenery contains Environment Agency LIDAR data (heights and intensity) © Environment Agency
@@ -728,7 +731,9 @@ Trees have branches scattered through them that dent or break what meets them,
 depending on the speed; the leaves and twigs between only slow the model down.
 
 A hard touchdown or a glancing blow against a solid obstacle can leave
-the aircraft flyable with damage. The HUD identifies the affected side.
+the aircraft flyable with damage. Each damaged part is named on screen for
+a few seconds. If the plane clips something and flies on, it no longer
+counts as crashed (except in a challenge).
 A bent main wheel toes in and adds drag during rollout. A damaged wing
 loses lift, gains drag and has less aileron or elevon travel. The model
 uses the worst impact on each part, starting at 65% of its breakage

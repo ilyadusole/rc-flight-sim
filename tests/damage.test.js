@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { getAircraft } from '../src/aircraft/index.js';
 import { Aircraft } from '../src/sim/aircraft.js';
+import { damageLines } from '../src/ui/osd.js';
 
 const ground = { heightAt: () => 0, normalAt: (x, z, n) => n.set(0, 1, 0) };
 const def = getAircraft('hobbyzone-aeroscout').def;
@@ -30,7 +31,7 @@ it('distinguishes a gentle landing, a bent leg and gear collapse', () => {
   const ac = strike(0.1, 3.3);
   expect(ac.damage.wheelR).toBeGreaterThan(0);
   expect(ac.damage.wheelL).toBeUndefined();
-  expect(ac.damageLabel).toContain('R gear');
+  expect(damageLines(ac)).toEqual(['Right wheel bent']);
   ac.update(0.6);
   expect(ac.crashed).toBe(false);
   expect(ac.broken.size).toBe(0);
@@ -53,7 +54,7 @@ it('bent wheels pull in opposite directions and scrub speed on rollout', () => {
   expect(left.velocity.length()).toBeLessThan(roll().velocity.length());
   left.resetOnGround(0, 0);
   expect(left.contacts.every(c => !c.toe)).toBe(true);
-  expect(left.damageLabel).toBe('');
+  expect(damageLines(left)).toEqual([]);
 });
 
 it('a wingtip strike reduces lift and travel only on that side until reset', () => {
@@ -93,7 +94,7 @@ it('uses closing speed into a solid wall, leaving a parallel pass undamaged', ()
     ac.env.obstacles = { near: () => [wall] };
     ac.velocity.z = -drift;
     ac.step(dt);
-    expect(ac.damageLabel).toBe(drift ? 'L wing' : '');
+    expect(damageLines(ac)).toEqual(drift ? ['Left wing damaged'] : []);
     expect(ac.crashed).toBe(false);
   }
 });
@@ -216,5 +217,59 @@ describe('hitting trees and other things', () => {
     expect(jet.crashed).toBe(true);
     expect(jet.propBroken).toBe(false);
     expect(jet.motorRpm).toBeGreaterThan(500);
+  });
+});
+
+describe('what it says about damage', () => {
+  it('tells of each part for a few seconds, and of the next one after it', () => {
+    const ac = model();
+    ac.setDamage('wheelL', 0.4);
+    ac.setDamage('wheelL', 0.45); // (hardly worse: not again)
+    expect(damageLines(ac)).toEqual(['Left wheel bent']);
+    ac.time += 6;
+    expect(damageLines(ac)).toEqual([]);
+    ac.setDamage('wheelL', 0.5);
+    expect(damageLines(ac)).toEqual([]);
+    ac.setDamage('wheelL', 0.9);
+    expect(damageLines(ac)).toEqual(['Left wheel bent']);
+    ac.setDamage('wingR', 0.5);
+    ac.breakAt({ part: 'wheelL', crashSpeed: 3 }, 4);
+    expect(damageLines(ac)).toEqual(['Right wing damaged', 'Left wheel broken off']);
+  });
+
+  const cruise = (ac, seconds) => {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      ac.controls = { pitch: Math.max(-1, Math.min(1, -0.15 * ac.velocity.y)), roll: 0, yaw: 0, throttle: 0.7 };
+      ac.update(1 / 60);
+      ac.flyOn();
+    }
+  };
+
+  it('losing a wheel to a branch and flying on is no crash, and the next knock is told of', () => {
+    const ac = model();
+    ac.assistMode = 'level';
+    ac.crash('Flew into a tree');
+    ac.breakAt({ part: 'wheelL', crashSpeed: 3 }, 4);
+    cruise(ac, 1);
+    expect(ac.crashed).toBe(true);
+    cruise(ac, 6);
+    expect(ac.crashed).toBe(false);
+    expect(damageLines(ac)).toEqual([]);
+    ac.crash('Flew into a hedge');
+    expect(ac.crashReason).toBe('Flew into a hedge');
+  });
+
+  it('a wreck stays crashed: without a wing, falling, or on the ground', () => {
+    const torn = model();
+    torn.crash('Flew into a tree');
+    torn.breakAt({ part: 'wingL', crashSpeed: 3 }, 4);
+    cruise(torn, 2.5);
+    expect(torn.crashed).toBe(true);
+    const down = model();
+    down.resetOnGround(0, 0);
+    down.crash('Undercarriage collapsed');
+    down.update(4);
+    down.flyOn();
+    expect(down.crashed).toBe(true);
   });
 });

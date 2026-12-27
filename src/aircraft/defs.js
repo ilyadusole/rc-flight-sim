@@ -32,12 +32,14 @@ export function fromJson(o) {
 }
 
 // Estimated positive and negative bending limits in multiples of the
-// stock 1 g root moment. These are simulation values, not rated limits.
+// stock 1 g root moment. These are simulation values, not rated limits: set
+// so that full elevator does no harm up to a quarter over top level speed,
+// and wings only bend or break in a fast dive.
 const WING_LIMITS = {
-  edf: [8, 5],
-  easystar: [4, 2.8], aeroscout: [5, 3.5], se5a: [5.5, 3.5],
-  buschtrottel: [7, 5], f22: [6, 4], kestrel: [10, 10],
-  supercub: [5.5, 3.5],
+  edf: [14, 8.8],
+  easystar: [5.5, 3.9], aeroscout: [8.5, 6], se5a: [8, 5.1],
+  buschtrottel: [11, 8.6], f22: [13, 8.7], kestrel: [12, 10],
+  supercub: [11, 7],
 };
 
 /** A builder's entry from a model's JSON file, built-in tuning applied (no 3D model). */

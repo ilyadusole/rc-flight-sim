@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { BoxGeometry, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Vector3 } from 'three';
-import { CrownLod, ViewCone, focusRange } from '../src/world/lod.js';
+import { ChangingPictures, CrownLod, FADE_TIME, ViewCone, focusRange } from '../src/world/lod.js';
 import { inTiles } from '../src/world/world.js';
 
 function plants(items) {
@@ -199,4 +199,47 @@ it('makes every kind of wood ahead, nearest first, so none is made in flight', (
   expect(made).toEqual([2, 2, 0, 0, 1, 1]);
   lod.update(900, 0, false, 2, 1);
   expect(made).toHaveLength(6);
+});
+
+/** Trees in a row going away from you, that can be watched changing by a clock we set. */
+function changing(items) {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1e5);
+  const material = new MeshBasicMaterial();
+  const fades = new ChangingPictures(new PlaneGeometry(), material);
+  const lods = [0, 1].map((kind) => new CrownLod(items.filter((it) => it[1] === kind), {
+    matrix: ([z], m) => m.makeScale(4, 4, 4).setPosition(0, 5, -z),
+    color: (_, out) => out, shape: () => 0,
+    leafy: [new BoxGeometry()], solid: [new PlaneGeometry()],
+    leafyMat: material, solidMat: material, fades, radius: 140, onDraw() {},
+  }));
+  const at = (z, force = false) => lods.map((l) => l.update(0, -z, force, 5, 1));
+  const shown = () => Array.from({ length: fades.mesh.count }, (_, k) => -fades.mesh.instanceMatrix.array[k * 16 + 14]);
+  return { clock, fades, lods, at, shown };
+}
+
+it('blends the changing trees\' pictures furthest first, whatever their kind, and only while they change', () => {
+  const { clock, lods, at, shown } = changing([[148, 0], [150, 1], [152, 0], [154, 1], [600, 0]]);
+  at(0, true);
+  expect(shown()).toEqual([]);
+  at(20);
+  expect(shown()).toEqual([154, 152, 150, 148]);
+  clock.mockReturnValue(1e5 + FADE_TIME * 1000 + 100);
+  at(20);
+  expect(shown()).toEqual([]);
+  expect(lods[0].solid[0].count).toBe(1); // (the one far off)
+  clock.mockRestore();
+});
+
+it('changes back from where it had got to, and not at all on a jump', () => {
+  const { clock, lods, at, shown } = changing([[150, 0], [3000, 0]]);
+  at(0, true);
+  at(20);
+  clock.mockReturnValue(1e5 + 300);
+  at(0);
+  expect(lods[0].isLeafy[0]).toBe(false);
+  expect(100 + 0.3 - lods[0].since[0]).toBeCloseTo(FADE_TIME - 0.3);
+  at(3000);
+  expect(lods[0].isLeafy).toEqual([false, true]);
+  expect(shown()).toEqual([]);
+  clock.mockRestore();
 });

@@ -294,9 +294,10 @@ function retune() {
   const oldProp = JSON.stringify(old.def.motor.prop);
   aircraft = new Aircraft(tunedDef(entry.def, loadTuning(entry.id)), { ground, wind, obstacles, water });
   for (const k of ['position', 'velocity', 'orientation', 'omega']) aircraft[k].copy(old[k]);
-  for (const k of ['controls', 'servo', 'flaps', 'assistMode', 'throttleActual', 'motorTemp', 'escTemp', 'held', 'crashed', 'crashReason', 'propBroken', 'battery', 'time', 'loads']) aircraft[k] = old[k];
+  for (const k of ['controls', 'servo', 'flaps', 'assistMode', 'throttleActual', 'motorTemp', 'escTemp', 'held', 'crashed', 'crashReason', 'propBroken', 'battery', 'time', 'touched', 'loads']) aircraft[k] = old[k];
   for (const [part, severity] of Object.entries(old.damage)) aircraft.setDamage(part, severity);
   for (const part of old.broken) aircraft.broken.add(part);
+  aircraft.notices = old.notices;
   aircraft.tow = old.tow; // (the insect net, still on)
   // A different prop: show it.
   if (JSON.stringify(aircraft.def.motor.prop) !== oldProp) replaceModel();
@@ -1172,6 +1173,9 @@ function frame(now) {
       smoke.mesh.material.color.copy(world.hemi.color).multiplyScalar(world.hemi.intensity * 0.45)
         .add(smokeLight.copy(world.sun.color).multiplyScalar(world.sun.intensity * 0.4));
     }
+    // Clipped something, but still flying: not a crash after all (in a
+    // challenge it still spoils the go).
+    if (!challenges.active) aircraft.flyOn();
     // Parts that broke off in a crash fly away as debris.
     while (aircraft.breakEvents.length) {
       const ev = aircraft.breakEvents.shift();

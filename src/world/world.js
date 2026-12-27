@@ -31,7 +31,7 @@ import { addStripGrass, addGroundDetail, groundUniforms } from './ground.js';
 import { seasonFor } from './seasons.js';
 import { broadleafCrown, conifer, trunk, coniferTrunk, simpleTrunk, blobCrown, addLeafShading, leafUniforms } from './trees.js';
 import { fluffyCrown, crownWood, fluffyConifer, coniferWood, makeFluffy, fluffyDepthMaterial, pickAsBall, setLeafDetail, setLeafSpecies, leafTexture, LEAF_ROWS } from './fluffy.js';
-import { CrownLod, ViewCone, addLodFade, addCloseSwitch, closeUniforms } from './lod.js';
+import { ChangingPictures, CrownLod, ViewCone, addLodFade, addCloseSwitch, closeUniforms } from './lod.js';
 import { LowCloud } from './mist.js';
 import { crownDepthMaterial } from './shadows.js';
 import { addSnowCover, snowUniforms, snowVisibility } from './snow.js';
@@ -1223,6 +1223,7 @@ export class World {
         solid: [0, 1].map((k) => impostorGeometry(CROWN_SEEDS.length + k)),
         leafyMat: this.cardMat,
         solidMat: this.#impostorMat(),
+        fades: this.changing,
         wood: {
           closeRadius: q.leafy.close ?? 0,
           plain: (k, sp) => this.#wood('plain', BUSH_SEEDS[k], sp, -0.9),
@@ -1264,6 +1265,7 @@ export class World {
       });
       this.scene.add(o);
     }
+    if (this.changing) this.scene.add(this.changing.clear().mesh);
     this.siteObjects = this.scene.children.slice(before);
     this.builtScenery.push(...this.siteObjects);
   }
@@ -1345,7 +1347,7 @@ export class World {
     }
     const leafMat = addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial({ vertexColors: true }))), LOCATION.data?.ski ? ALPINE_NEEDLES : SNOW_LEAVES);
     this.leafMat = leafMat;
-    const cardMat = this.fluffy ? addLodFade(makeFluffy(addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial({ vertexColors: true }))), LOCATION.data?.ski ? ALPINE_NEEDLES : SNOW_LEAVES), { smooth: q.leafy.smooth, detail: q.leafy.detail, softDepth: q.leafy.softDepth }), false) : null;
+    const cardMat = this.fluffy ? addLodFade(makeFluffy(addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial({ vertexColors: true }))), LOCATION.data?.ski ? ALPINE_NEEDLES : SNOW_LEAVES), { smooth: q.leafy.smooth, detail: q.leafy.detail, softDepth: q.leafy.softDepth }), 'leafy') : null;
     this.cardMat = cardMat;
     // Bark: its colour per tree (instance colour, by species).
     // (The classic trees' trunks carry their limbs too.)
@@ -1452,6 +1454,7 @@ export class World {
         solid: CROWN_SEEDS.map((_, k) => impostorGeometry(k)),
         leafyMat: cardMat,
         solidMat: this.#impostorMat(),
+        fades: this.changing,
         radius: q.leafy.radius,
         // Its species' wood: plain branches with the leafy crown, detailed
         // branches and trunk near the camera.
@@ -1497,6 +1500,7 @@ export class World {
         solid: CONIFER_SHAPES.map((_, k) => impostorGeometry(CROWN_SEEDS.length + 2 + k)),
         leafyMat: cardMat,
         solidMat: this.#impostorMat(),
+        fades: this.changing,
         radius: q.leafy.radius,
         wood: {
           closeRadius: q.leafy.close ?? 0,
@@ -1600,7 +1604,7 @@ export class World {
 
   /** The plain branches: bark coloured, fading with their crowns, away from the camera. */
   #plainWoodMat() {
-    return (this.twigMat ||= addCloseSwitch(addLodFade(addSnowCover(addTwigs(addCloudShadows(new MeshLambertMaterial({ color: 0xaaaaaa, vertexColors: true }))), SNOW_TWIGS), false), false));
+    return (this.twigMat ||= addCloseSwitch(addLodFade(addSnowCover(addTwigs(addCloudShadows(new MeshLambertMaterial({ color: 0xaaaaaa, vertexColors: true }))), SNOW_TWIGS), 'leafy'), false));
   }
 
   #syncTwigs(lod) {
@@ -1639,7 +1643,10 @@ export class World {
       ...CONIFER_SHAPES.map(({ sp, c, seed }) => (has.has(sp) ? { leafy: fluffyConifer(c, seed, c.fronds ? 2 : this.quality.leafy.detail), twigs: coniferWood(c, seed), leafRow: LEAF_ROWS.indexOf(leafName(sp)), stretch: coniferR(sp), frame: CONIFER_FRAME } : null)),
     ];
     const atlas = this.impAtlas = bakeImpostors(this.renderer, shapes, this.quality.leafy.tile);
-    this.impMat = addLodFade(makeImpostor(addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial())), LOCATION.data?.ski ? ALPINE_FAR_TREES : SNOW_FAR_TREES), atlas), true);
+    const picture = () => makeImpostor(addSnowCover(addLeafShading(addCloudShadows(new MeshLambertMaterial())), LOCATION.data?.ski ? ALPINE_FAR_TREES : SNOW_FAR_TREES), atlas);
+    this.impMat = addLodFade(picture(), 'picture');
+    // ... and while a tree changes to leafy or back, blended over it.
+    this.changing = new ChangingPictures(impostorGeometry(0), addLodFade(picture(), 'blend', [CROWN_SEEDS.length, CROWN_SEEDS.length + 1]));
     return this.impMat;
   }
 

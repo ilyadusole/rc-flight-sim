@@ -15,6 +15,12 @@ function batteryWarning(ac) {
   return used >= 0.8 ? 'LAND SOON' : '';
 }
 
+const NOTICE = 5; // s each piece of damage is shown for
+/** The damage to tell of now, newest last (three at most). */
+export function damageLines(ac) {
+  return ac.notices.filter((n) => ac.time - n.at < NOTICE).slice(-3).map((n) => n.text);
+}
+
 export function controlFlowText(ac) {
   const labels = [];
   const pair = ['–', '–'];
@@ -87,21 +93,26 @@ export class OSD {
     const { ctx, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
+    this.#damage(aircraft, mode === 'fpv' && info.video?.system === VIDEO_SYSTEMS.analog);
     if (!this.showHud) {
       // The HUD is off, but a crash (and the like) still needs saying.
       this.#alerts(aircraft, info, mode === 'fpv');
       return;
     }
     const analog = mode === 'fpv' && info.video?.system === VIDEO_SYSTEMS.analog;
-    if (aircraft.damageLabel && !aircraft.crashed) {
-      this.#message(`DAMAGE · ${aircraft.damageLabel}`, this.h * 0.72, analog ? analogLetters(this.w, this.h) * 0.8 : 14);
-    }
     if (mode === 'fpv') this.#fpv(aircraft, info);
     else this.#los(aircraft, info);
     if (info.wind && mode === 'fpv' && !analog) {
       this.#text(`WIND ${info.wind.speed.toFixed(1)}`, 12, this.h / 2 + 24, 'left', 13);
       this.#text(`GUST ${info.wind.disturbance.toFixed(1)} m/s`, 12, this.h / 2 + 41, 'left', 13);
     }
+  }
+
+  /** What's just been damaged: each for a few seconds, the newest last. */
+  #damage(ac, analog) {
+    const lines = damageLines(ac);
+    const fs = analog ? analogLetters(this.w, this.h) * 0.8 : 16;
+    lines.forEach((l, i) => this.#message(l, this.h * 0.72 - (lines.length - 1 - i) * fs * 1.4, fs));
   }
 
   /** What's gone wrong (or is paused), centred, wrapped to fit a phone. */
@@ -114,8 +125,8 @@ export class OSD {
       // (Digital goggles say when the picture is stuck or gone.)
       if (info.video?.noPicture) this.#message('NO VIDEO SIGNAL', y - fs * 1.6, fs);
       else if (info.video?.frozen) this.#message('VIDEO FROZEN', y - fs * 1.6, fs);
-      if (ac.crashed) this.#message(`CRASH: ${ac.crashReason.toUpperCase()}`, y, fs);
-      else if (ac.propBroken) this.#message('PROP BROKEN', y, fs);
+      if (ac.crashed && !ac.flyingOn) this.#message(`CRASH: ${ac.crashReason.toUpperCase()}`, y, fs);
+      else if (ac.propBroken && ac.onGround) this.#message('PROP BROKEN', y, fs);
       else if (ac.inFoliage) this.#message('IN THE TREES', y, fs);
       else if (ac.held) this.#message('STICKS TO AIM, THROTTLE UP TO LAUNCH', y, fs);
       else if (info.paused) this.#message('PAUSED', y, fs);
@@ -124,8 +135,8 @@ export class OSD {
     // (Below the challenge box when there is one: src/game/challenges.js.)
     const y = (info.touch ? 150 : 80) + (info.challenge ? 80 : 0);
     const fs = info.touch ? 18 : 22;
-    if (ac.crashed) this.#message(`Crashed: ${ac.crashReason} - ${reset}`, y, fs);
-    else if (ac.propBroken) this.#message(`Prop broken - ${reset}`, y, fs);
+    if (ac.crashed && !ac.flyingOn) this.#message(`Crashed: ${ac.crashReason} - ${reset}`, y, fs);
+    else if (ac.propBroken && ac.onGround) this.#message(`Prop broken - ${reset}`, y, fs);
     else if (ac.inFoliage) this.#message(`Caught in a tree - ${reset}`, y, fs);
     else if (ac.held) this.#message('Hand launch: sticks turn and walk you, throttle up to throw it', y, fs);
     else if (info.paused) this.#message('PAUSED', y, 22);
