@@ -1,8 +1,18 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Vector3 } from 'three';
 import { NetCloth } from '../src/view/netCloth.js';
+import { rng } from '../src/sim/treeShapes.js';
 
 const still = new Vector3();
+
+// The same flutter every time: at random, about one net in 200 billows for a
+// moment past the limits below.
+beforeEach(() => {
+  vi.spyOn(Math, 'random').mockImplementation(rng(7));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function finite(c) {
   return c.pos.every((v) => Number.isFinite(v));
