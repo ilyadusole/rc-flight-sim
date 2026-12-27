@@ -250,7 +250,7 @@ export function addGroundDetail(material, opts = {}) {
       .replace('#include <common>', `#include <common>\n${GLSL}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec2 p = vGroundWorld.xz;
-#ifdef HAS_LAKE
+#if defined(HAS_LAKE) && !defined(GRID_LAKE)
         // The lake's bed and banks are their own fine mesh: the grid leaves
         // them out, and that mesh draws only them (meeting where the bank
         // has come up to the field).
@@ -325,7 +325,7 @@ ${mownGlsl()}
 
         // Farmland beyond: fields on a jittered grid, each its own crop,
         // with dark hedgerows along the boundaries.
-        float farm = ${LOCATION.layout.dolomites ? '0.0' : 'smoothstep(380.0, 470.0, rField)'};
+        float farm = ${LOCATION.layout.dolomites || LOCATION.layout.bohinj ? '0.0' : 'smoothstep(380.0, 470.0, rField)'};
 #endif
         if (farm > 0.0) {
           vec2 fp = vec2(p.x * 0.96 + p.y * 0.28, -p.x * 0.28 + p.y * 0.96); // fields don't line up with the runway
@@ -350,7 +350,7 @@ ${mownGlsl()}
           g = mix(g, field, farm);
         }
 
-#if !defined(REAL_GROUND) && ${LOCATION.layout.dolomites ? 0 : 1}
+#if !defined(REAL_GROUND) && ${LOCATION.layout.dolomites || LOCATION.layout.bohinj ? 0 : 1}
         // Dirt track and gravel car park by the club hut.
         float dTrack = ${trackDist};
         float trackMix = 1.0 - smoothstep(1.4, 2.4, dTrack);
@@ -470,6 +470,15 @@ ${mownGlsl()}
         vec3 limestone = mix(vec3(.28,.26,.25), vec3(.54,.49,.45), stratum);
         limestone *= .55 + .72 * cleft;
         g = mix(g, limestone, exposed);
+        ` : ''}
+        ${LOCATION.layout.bohinj && alpine ? `
+        float canopy = smoothstep(5., 40., vGroundWorld.y) *
+          (1. - smoothstep(920.,1250.,vGroundWorld.y + gNoise(p/110.)*180.));
+        g *= mix(vec3(1.),vec3(.23,.35,.21) * (.68 + gNoise(p/13.)*.62),canopy);
+        float beach = 1.-smoothstep(-4.7,-1.35,vGroundWorld.y + gNoise(p)*.55);
+        vec2 bankUv = (p + vec2(.53,.71)*vGroundWorld.y)/1.65;
+        vec3 chips = texture(scans,vec3(bankUv, ${SCAN.pebbles}.0)).rgb;
+        g = mix(g, vec3(.66,.64,.54)*chips,beach);
         ` : ''}
         diffuseColor.rgb *= g;
       `).replace('#include <opaque_fragment>', `${CONTACT_GLSL}

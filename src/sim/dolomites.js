@@ -16,10 +16,10 @@ export function bridgeShapes() {
 }
 
 // Within the bounding box compare the nearest face with the curved vault.
-export function vaultContact(centre, x, y, face) {
-  const dx = x - centre, dy = Math.max(0, y - bridge.spring);
+export function vaultContact(centre, x, y, face, profile = bridge) {
+  const dx = x - centre, dy = Math.max(0, y - profile.spring);
   const r = Math.hypot(dx, dy);
-  const depth = r - bridge.radius;
+  const depth = r - profile.radius;
   if (depth < 0) return null;
   return depth < face.depth ? { depth, nx: -dx / r, ny: -dy / r, nz: 0 } : face;
 }

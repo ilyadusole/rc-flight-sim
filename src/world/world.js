@@ -5,6 +5,7 @@ import { updateGrassWind } from './grassWind.js';
 import { bakeContacts } from './contacts.js';
 import { addTurfRelief } from './relief.js';
 import { Meadow } from './meadow.js';
+import { village } from './bohinj.js';
 import { viaduct } from './viaduct.js';
 import { AlpineScatter } from './alpine.js';
 import { Woodland } from './woodland.js';
@@ -534,7 +535,7 @@ export class World {
     // the site has the country round about baked (its mountains are cheap
     // to draw and the woods are on their map). Some sites have clearer air
     // (layout.haze: mountain air, where you see the peaks).
-    const closeIn = LOCATION.data?.far || LOCATION.layout.dolomites ? 0 : 1.3 / (opts.viewDistance ?? Infinity);
+    const closeIn = LOCATION.data?.far || LOCATION.layout.dolomites || LOCATION.layout.bohinj ? 0 : 1.3 / (opts.viewDistance ?? Infinity);
     const haze = Math.max(0.00028 * (LOCATION.layout.haze ?? 1), closeIn);
     // Haze, mist and low cloud: src/world/volfog.js.
     installVolumetricFog(haze);
@@ -1076,9 +1077,10 @@ export class World {
     // A lake (src/sim/lake.js): its bed and banks, and the water (water.js).
     const lake = makeLake(tex);
     if (lake) {
-      lake.bed.renderOrder = SOLID.ground;
-      this.scene.add(lake.bed, lake.water);
-      this.builtScenery.push(lake.bed, lake.water);
+      if (lake.bed) lake.bed.renderOrder = SOLID.ground;
+      const meshes = [lake.bed, lake.water].filter(Boolean);
+      this.scene.add(...meshes);
+      this.builtScenery.push(...meshes);
       this.lake = lake;
     }
     // A river (src/world/river.js) and the roads (roads.js) of a real site.
@@ -1102,6 +1104,7 @@ export class World {
     };
     const more = [
       this.ponds,
+      LOCATION.layout.bohinj && part('Ribčev Laz', village()),
       LOCATION.layout.dolomites && part('Stone bridge', viaduct()),
       part('Water', makeReeds()),
       part('Roads and rails', d?.roads && drawRoads(d)),

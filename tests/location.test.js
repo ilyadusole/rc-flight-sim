@@ -104,6 +104,7 @@ describe('the lists of fields', () => {
       ['glocknerhof', 'Austrian Valley Flying Club'],
       ['reiteralm', 'Ski Resort'],
       ['dolomites', 'Dolomites · Alpine Lake'],
+      ['bohinj', 'Lake Bohinj · Slovenia'],
     ]);
   });
 

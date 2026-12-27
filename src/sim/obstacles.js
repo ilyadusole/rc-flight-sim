@@ -21,6 +21,7 @@ import { landmarks, landmarkShapes } from './landmarks.js';
 import { JETTY, jettyAt, jettyPosts } from './jetty.js';
 import { heightAt } from './terrain.js';
 import { lakeQ, LAKE } from './lake.js';
+import { span, villageShapes } from './bohinj.js';
 import { alpineTrees, bridgeShapes, vaultContact } from './dolomites.js';
 import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
@@ -168,6 +169,26 @@ function makeTrees() {
   const trees = [];
   let rnd = 12345;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  if (LOCATION.layout.bohinj) {
+    for (let i=0; i<15500; i++) {
+      const range = i < 3600 ? 380 : 1150;
+      const x = (rand()*2-1)*range, z = (rand()*2-1)*range;
+      if (lakeQ(x,z)<1.11 || (x>-143 && x<215 && z>-252 && z<205)) continue;
+      if (x>-300 && x<0 && z>-190 && z<184) continue;
+      if (Math.sin(x/41)+Math.sin(z/29)+Math.sin((x+z)/53)<-1.65) continue;
+      const h = 8+rand()*17;
+      trees.push(dressTree({ x, y:heightAt(x,z), z, h, conifer:rand()<.49, rot:rand()*6.28 },rand));
+    }
+    for (const [x,z,h] of [[6,-81,16],[5,-92,13],[32,-64,17],[34,-78,20],[55,-46,13],
+      [70,-30,16],[105,-39,16],[25,33,11],[46,33,15],[87,28,19],[-16,55,11],[-93,53,15],
+      [-108,56,12],[-132,67,15],[-146,78,16],[-61,166,14],[-32,173,12],[-34,-187,14],[-33,-224,19],[-45,-230,17],[-64,-242,12],
+      [-57,-238,16],[-102,75,10],[-120,76,12],[-77,63,11],[-43,52,12],
+      [100,-90,16],[115,-94,12],[134,-79,15],[156,-87,17],[172,-76,12],
+      [90,-44,14],[78,-39,10],[62,-37,16],[53,-31,13],[39,-34,9]]) {
+      trees.push(dressTree({x,y:heightAt(x,z),z,h,conifer:z < -69 || x > 80,rot:rand()*6.28},rand));
+    }
+    return trees;
+  }
   if (LOCATION.layout.dolomites) {
     alpineTrees(rand, (x, z, h) => {
       if (lakeQ(x, z) < 1.09) return;
@@ -214,7 +235,7 @@ function makeBushes() {
   let rnd = 78;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
   const out = [];
-  if (LOCATION.layout.dolomites) return out;
+  if (LOCATION.layout.dolomites || LOCATION.layout.bohinj) return out;
   const add = (x, z, h, w) => out.push({
     id: treeId(x, z), x, z, h, w, turn: rand() * Math.PI * 2,
     tint: [0.24 + rand() * 0.05, 0.36 + rand() * 0.12, 0.13 + rand() * 0.05], shape: out.length % 2,
@@ -320,7 +341,7 @@ export class Obstacles {
       // ... and is as wide as its species grows (unless edited or surveyed).
       if (t.conifer && t.crownW == null) t.crownW = coniferWidth(t);
     });
-    this.shapes = LOCATION.layout.dolomites ? bridgeShapes() : [];
+    this.shapes = LOCATION.layout.bohinj ? villageShapes() : LOCATION.layout.dolomites ? bridgeShapes() : [];
     this.lifts = LOCATION.data?.ski ? liftLines(LOCATION.data.ski) : [];
     for (const line of this.lifts) {
       for (const t of line.towers) {
@@ -566,6 +587,10 @@ export class Obstacles {
         for (let i = 1; i < 6; i++) if (d[i] < d[k]) k = i;
         const n = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]][k];
         const face = { depth: d[k], nx: n[0], ny: n[1], nz: n[2] };
+        if (s.bohinjArch != null) {
+          const hit = vaultContact(s.bohinjArch, z, y, face, span);
+          return hit && hit !== face ? { ...hit, nz:hit.nx, nx:0 } : hit;
+        }
         return s.arch == null ? face : vaultContact(s.arch, x, y, face);
       }
       case 'cable': {

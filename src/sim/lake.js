@@ -10,6 +10,7 @@
 // middle, 1 at the water's edge). Grass banks slope down to the water over
 // the last part (q 1 .. BANK); under the water the bed shelves to its
 // deepest in the middle.
+import { shoreQ, shoreShader } from './bohinj.js';
 import { LOCATION } from './location.js';
 
 export const LAKE = LOCATION.layout.lake ?? null;
@@ -23,6 +24,7 @@ const SIN = Math.sin(ANG);
 
 /** How far out (x, z) is, 0 in the middle, 1 at the water's edge. */
 export function lakeQ(x, z) {
+  if (L.bohinj) return shoreQ(x,z);
   const dx = x - L.x;
   const dz = z - L.z;
   const u = (dx * COS + dz * SIN) / L.rx;
@@ -61,6 +63,7 @@ export function inLake(x, z) {
 /** Half the size of a square round the lake that holds it and its banks (m). */
 export function lakeExtent() {
   if (!LAKE) return 0;
+  if (L.bohinj) return 2500;
   return Math.max(L.rx, L.rz) * BANK * 1.32 + 4;
 }
 
@@ -74,15 +77,17 @@ const f = (v) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 export const LAKE_GLSL = !LAKE ? '' : /* glsl */ `
 #ifndef HAS_LAKE
 #define HAS_LAKE 1
+${L.bohinj ? "#define GRID_LAKE" : ""}
 #define LAKE_LEVEL ${f(L.level)}
 #define LAKE_CENTRE vec2(${f(L.x)}, ${f(L.z)})
 float lakeQ(vec2 p) {
+  ${L.bohinj ? `vec2 edge; ${shoreShader()} return max(0.,1.+max(edge.x-p.y,p.y-edge.y)/48.);` : `
   vec2 d = p - vec2(${f(L.x)}, ${f(L.z)});
   float u = (d.x * ${f(COS)} + d.y * ${f(SIN)}) / ${f(L.rx)};
   float v = (-d.x * ${f(SIN)} + d.y * ${f(COS)}) / ${f(L.rz)};
   float t = atan(v, u);
   float wobble = 1.0 + 0.16 * sin(2.0 * t + 1.3) + 0.09 * sin(3.0 * t + 0.4) + 0.05 * sin(5.0 * t + 2.2);
-  return length(vec2(u, v)) / wobble;
+  return length(vec2(u, v)) / wobble;`}
 }
 float lakeCarve(vec2 p) {
   float q = lakeQ(p);
