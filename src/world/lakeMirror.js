@@ -229,9 +229,7 @@ export function lakeMirror(water, town, width, light) {
     const alpha = renderer.getClearAlpha();
     renderer.getClearColor(clear);
     const shadow = renderer.shadowMap.autoUpdate;
-    const counts = renderer.info.autoReset; // (or the draws counted so far are forgotten)
     try {
-      renderer.info.autoReset = false;
       renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(target);
       renderer.state.buffers.depth.setMask(true);
@@ -242,7 +240,6 @@ export function lakeMirror(water, town, width, light) {
       renderer.setRenderTarget(previous);
       renderer.setClearColor(clear,alpha);
       renderer.shadowMap.autoUpdate = shadow;
-      renderer.info.autoReset = counts;
     }
   };
   water.geometry.addEventListener('dispose', () => {
