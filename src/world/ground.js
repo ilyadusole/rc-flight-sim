@@ -15,12 +15,15 @@
 import { riverGround } from './river.js';
 import { CanvasTexture, Color, SRGBColorSpace, Vector2, Vector3, RepeatWrapping, NoColorSpace } from 'three';
 import { contactUniforms, CONTACT_GLSL } from './contacts.js';
+import { farSlopes } from './farSlopes.js';
+import { withShore } from './shoreMap.js';
 import { floorUniforms, METRES } from './canopy.js';
 import { WASH_GLSL, washUniforms } from './grassWash.js';
 import { RUNWAY } from '../sim/terrain.js';
 import { LOCATION, clubAngle } from '../sim/location.js';
 import { LAKE_GLSL } from '../sim/lake.js';
 import { OUTLET } from '../sim/routes.js';
+import { SHORE_FROM, SHORE_WIDE, WATERLINE } from '../sim/bohinj.js';
 import { ALPINE_GLSL, alpineGround } from './alpine.js';
 import { SCAN, SCAN_GLSL, scanUniform } from './scans.js';
 
@@ -154,6 +157,7 @@ function grassFineTexture() {
   return fineTex;
 }
 
+let slopes = null;
 function realGround() {
   const d = LOCATION.data;
   if (!d?.groundImage) return null;
@@ -162,6 +166,7 @@ function realGround() {
   tex.anisotropy = 8;
   let far = null;
   if (d.farGroundImage) {
+    slopes ??= farSlopes();
     const t = new CanvasTexture(d.farGroundImage);
     t.colorSpace = SRGBColorSpace;
     t.anisotropy = 8;
@@ -252,18 +257,31 @@ export function addGroundDetail(material, opts = {}) {
         shader.uniforms.farMap = { value: real.far.tex };
         shader.uniforms.farOrigin = { value: real.far.origin };
         shader.uniforms.farSize = { value: real.far.size };
+        shader.uniforms.farSlopes = { value: slopes.tex };
+        shader.uniforms.slopesAt = { value: new Vector3(slopes.origin.x, slopes.origin.y, slopes.size) };
         shader.defines.FAR_GROUND = '';
       }
     }
     if (lakeBed) shader.defines = { ...shader.defines, LAKE_BED: '' };
+    if (LOCATION.layout.bohinj && !opts.riverBed) withShore(shader);
+    if (opts.shore) shader.defines.SHORE_MESH = '';
     Object.assign(shader.uniforms, river?.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGroundWorld;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGroundWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${GLSL}\n${alpine ? ALPINE_GLSL : ''}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
+      .replace('#include <common>', `#include <common>\n${GLSL}\n${alpine ? ALPINE_GLSL : ''}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\n#ifdef FAR_GROUND\nuniform sampler2D farSlopes; uniform vec3 slopesAt;\n#endif\nvec3 farN = vec3(0.0, 1.0, 0.0); float farK = 0.0, farWood = 0.0, farLook = 0.0; // the far country: its slope, how far it is that, its woods, and seen from afar\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec2 p = vGroundWorld.xz;
+#ifdef FAR_GROUND
+        // The mountains' own slope, finer than they're drawn (farSlopes.js).
+        {
+          vec2 inside = min(p - groundOrigin, groundOrigin + groundSize - p);
+          farK = 1.0 - smoothstep(30.0, 260.0, min(inside.x, inside.y));
+          vec2 lean = texture2D(farSlopes, (p - slopesAt.xy) / slopesAt.z).rg * 2.0 - 1.0;
+          farN = normalize(vec3(lean.x, sqrt(max(0.02, 1.0 - dot(lean, lean))), lean.y));
+        }
+#endif
 #if defined(HAS_LAKE) && !defined(GRID_LAKE)
         // The lake's bed and banks are their own fine mesh: the grid leaves
         // them out, and that mesh draws only them (meeting where the bank
@@ -276,6 +294,17 @@ export function addGroundDetail(material, opts = {}) {
   #endif
 #endif
         ${river?.cutOut ?? ''}
+#ifdef SHORE_MAP
+        float offShore = shoreDistance(p);
+  #ifdef SHORE_MESH
+        // The bank, and just under the water (water.js).
+        if (offShore < 0.0 && vGroundWorld.y > LAKE_LEVEL - ${(WATERLINE - 0.002).toFixed(3)}) discard;
+        if (offShore > 0.0 && vGroundWorld.y < LAKE_LEVEL - ${(WATERLINE - 0.002).toFixed(3)} && offShore > 0.4) discard;
+  #else
+        // The grid leaves it out: its triangles meet the water in steps.
+        if (p.x < ${SHORE_FROM.toFixed(1)} && offShore < ${(SHORE_WIDE - 0.5).toFixed(1)} && (offShore > 0.0 || vGroundWorld.y > LAKE_LEVEL - ${(WATERLINE + 0.01).toFixed(3)})) discard;
+  #endif
+#endif
         // Grass texture at two scales and angles, blended by a slow noise,
         // so no repeat pattern shows.
         vec2 uvA = vMapUv;
@@ -447,6 +476,10 @@ ${mownGlsl()}
           // water's edge, brown silt under the water.
           float q = lakeQ(p);
           float wy = vGroundWorld.y - LAKE_LEVEL; // above the water (m)
+  #ifdef SHORE_MAP
+          // (As the bank really lies: src/sim/bohinj.js withLake.)
+          if (p.x < -15.0) wy = offShore < 0.0 ? -0.05 + 0.11 * offShore : max(wy, 0.04 + 0.09 * min(offShore, 9.0));
+  #endif
           vec3 mud = vec3(0.3, 0.25, 0.17) * (0.8 + 0.4 * gNoise(p * 1.3));
           vec3 silt = vec3(0.32, 0.29, 0.2) * (0.85 + 0.3 * gNoise(p / 2.0));
           g = mix(g, g * vec3(0.82, 0.95, 0.75), 1.0 - smoothstep(1.05, 1.3, q));
@@ -489,17 +522,25 @@ ${mownGlsl()}
         ` : ''}
         ${LOCATION.layout.bohinj && alpine ? `
         // (Round the lake only: down the river the ground itself is lower than that.)
-        float beach = (1.-smoothstep(-4.7,-1.35,vGroundWorld.y + gNoise(p)*.55)) * (1.-smoothstep(12.,60.,p.x));
+  #ifdef SHORE_MAP
+        float beachY = offShore < 0.0 ? LAKE_LEVEL : max(vGroundWorld.y, LAKE_LEVEL + 0.04 + 0.09 * min(offShore, 9.0));
+  #else
+        float beachY = vGroundWorld.y;
+  #endif
+        float beach = (1.-smoothstep(-4.7,-1.35,beachY + gNoise(p)*.55)) * (1.-smoothstep(12.,60.,p.x));
         vec2 bankUv = (p + vec2(.53,.71)*vGroundWorld.y)/1.65;
         vec3 chips = texture(scans,vec3(bankUv, ${SCAN.pebbles}.0)).rgb;
         g = mix(g, vec3(.66,.64,.54)*chips,beach);
         ` : ''}
         diffuseColor.rgb *= g;
-      `).replace('#include <opaque_fragment>', `${CONTACT_GLSL}
+      `).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        #ifdef FAR_GROUND
+          normal = nonPerturbedNormal = normalize(mix(normal, (viewMatrix * vec4(farN, 0.0)).xyz, farK));
+        #endif`).replace('#include <opaque_fragment>', `${CONTACT_GLSL}
         #include <opaque_fragment>`);
   };
   const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|groundDetail${alpine ? '|alpine' : ''}${real ? '|real' : ''}${real?.far ? '|far' : ''}${LOCATION.data?.trueColour ? '|true' : ''}${lakeBed ? '|lakeBed' : ''}${river ? (opts.riverBed ? '|riverBed' : '|river') : ''}`;
+  material.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|groundDetail${alpine ? '|alpine' : ''}${real ? '|real' : ''}${real?.far ? '|far' : ''}${LOCATION.data?.trueColour ? '|true' : ''}${lakeBed ? '|lakeBed' : ''}${opts.shore ? '|shore' : ''}${river ? (opts.riverBed ? '|riverBed' : '|river') : ''}`;
   material.needsUpdate = true;
   return material;
 }

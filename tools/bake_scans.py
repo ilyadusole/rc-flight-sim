@@ -39,6 +39,7 @@ SCANS = {
     'trail': ('rocky_trail', 0.12, 0.7, 13),
     'limestone': ('stone_wall_04', 0.15, 0.6, 65),
     'slates': ('roof_slates_02', 0.15, 0.6, 62),
+    'rock': ('marble_rock_01', 0.13, 0.6, 50),  # a boulder's face
     'pebbles': ('dry_river_pebbles', 0.13, 0.45, 48),
 }
 SIZE = 512

@@ -260,7 +260,7 @@ export class Panel {
     return [
       sub('AI flyers'),
       this.#pick('aiFlyers', Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => [String(n), n ? String(n) : 'None']))),
-      ...(Number(this.settings.aiFlyers) ? [this.#pick('aiAircraft', kinds)] : []),
+      ...(Number(this.settings.aiFlyers) ? [this.#pick('aiAircraft', kinds), this.#check('Show their labels', 'aiLabels')] : []),
       el('p', { class: 'hint' }, 'Aeroplanes flown by small neural networks trained in this simulator: circuits, landings and aerobatics (or just flying round) on the far side from you. Only you see them; you can collide with them.'),
     ];
   }
@@ -650,13 +650,15 @@ export class Panel {
       },
     }, 'Copy results');
     return [
+      this.#check('Show position', 'debugPosition'),
+      el('p', { class: 'hint' }, 'Shows where the plane and the camera are, to report a problem by. Tap it to copy it.'),
       this.#select('Drawing times', 'debugStats', { off: 'Off', times: 'Frame rate and totals', parts: 'Everything, by part' }),
       el('p', { class: 'hint' }, 'Shows how long each frame takes, and whether the processor or the graphics card is holding it back. "By part" also times trees, grass, buildings and so on, which slows things a little itself. Graphics card times need Chrome or Edge, and not every phone gives them; triangles and draws always show.'),
       this.#check('Colour the levels of detail', 'debugLod'),
       el('div', { class: 'lod-key' }, Object.entries(LOD_COLOURS).map(([name, { css, what }]) =>
         el('div', {}, el('span', { class: 'swatch', style: `background:${css}` }), `${name}: ${what}`))),
       ...(report
-        ? [el('p', { class: 'hint' }, 'Your last ten seconds of flying:'), box, el('div', { class: 'row' }, copy)]
+        ? [el('p', { class: 'hint' }, 'Where you are, and your last ten seconds of flying if the times are on:'), box, el('div', { class: 'row' }, copy)]
         : [el('p', { class: 'hint' }, 'Turn the times on and fly for ten seconds, then come back here to copy the results.')]),
     ];
   }

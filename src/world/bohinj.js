@@ -1,5 +1,5 @@
 import { SCAN_GLSL, villageUniform } from './scans.js';
-import { Float32BufferAttribute, ExtrudeGeometry, Matrix4, Mesh, MeshLambertMaterial, Shape } from 'three';
+import { BufferGeometry, Float32BufferAttribute, ExtrudeGeometry, Matrix4, Mesh, MeshLambertMaterial, Shape, Vector3 } from 'three';
 import { church as plan, churchAt, churchTurn, decks, span, wings, yard } from '../sim/bohinj.js';
 import { heightAt } from '../sim/terrain.js';
 import { Solids } from './solids.js';
@@ -88,6 +88,49 @@ function bridge(s) {
   }
 }
 
+const bricks = [trim, '#a95c39', '#bd7350', '#9f5a3b', '#c07d58', '#ad6a4a'];
+const _at = new Vector3();
+/** 0..1, the same each time. */
+const chance = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+/**
+ * A hand-cut corner stone, lying on a wall that faces +z (at z): its edges
+ * wander, its corners are knocked off, and its front is worn round.
+ */
+function quoin(s, x, y, z, w, h, id) {
+  const [a, b] = [w / 2, h / 2];
+  const ring = [];
+  [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([u, v], k) => {
+    const c = .02 + .05 * chance(id, k) ** 2; // how much of this corner has gone
+    const out = (n) => .012 * (chance(id, 10 * k + n) - .5);
+    const [p, q] = [[u * a + out(1), v * (b - c)], [u * (a - c), v * b + out(2)]];
+    ring.push(...(u * v > 0 ? [p, q] : [q, p]));
+    // ... and half way along the next side.
+    const [m, n] = u * v > 0 ? [0, v * b] : [u * a, 0];
+    ring.push([m + (m ? out(3) * 2 : out(3) * 4), n + (n ? out(4) * 2 : out(4) * 4)]);
+  });
+  const worn = .014 + .012 * chance(id, 50);
+  const front = .05 + .02 * chance(id, 51);
+  const near = ring.map(([u, v], k) => [u * (1 - worn / a), v * (1 - worn / b), front - .008 * chance(id, 60 + k)]);
+  const pos = [];
+  for (let i = 0; i < ring.length; i++) {
+    const j = (i + 1) % ring.length;
+    const [c, d] = [[...ring[i], 0], [...ring[j], 0]];
+    pos.push(...c, ...d, ...near[j], ...c, ...near[j], ...near[i], 0, 0, front, ...near[i], ...near[j]);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  const m = new Matrix4().makeTranslation(x, y, z);
+  const back = s.at.clone().multiply(m).invert();
+  s.lay = (...p) => {
+    _at.set(p[0], p[1], p[2]).applyMatrix4(back);
+    return [_at.x, _at.y, 200 + id];
+  };
+  s.add(g, m, bricks[Math.floor(chance(id, 70) * bricks.length)]);
+  s.lay = null;
+}
+
 // (Parts are laid out in the church's own frame: src/sim/bohinj.js.)
 function drawChurch(s) {
   const frame = new Matrix4().makeRotationY(churchTurn).setPosition(...((p) => [p[0], 0, p[1]])(churchAt(0, 0)));
@@ -135,9 +178,14 @@ function drawChurch(s) {
     local.makeRotationY((i * Math.PI) / 2).setPosition(tower.x, 0, tower.z);
     s.at.copy(frame).multiply(local);
     const e = tower.w / 2;
-    for (let j = 0; j < rise / .55 - 1; j++) {
-      const w = j % 2 ? .62 : .38;
-      for (const k of [-1, 1]) s.box(k * (e - w / 2), tower.base + j * .55 + .3, e, w, .43, .09, trim);
+    for (const k of [-1, 1]) {
+      // (Both faces of a corner show the same stones: long on one, short on the other.)
+      const corner = (i + (k > 0 ? 1 : 0)) % 4;
+      for (let j = 0; j < rise / .55 - 1; j++) {
+        const id = corner * 60 + j;
+        const w = ((j + (k > 0 ? 1 : 0)) % 2 ? .64 : .4) + .09 * (chance(id, k) - .5);
+        quoin(s, k * (e + .03 - w / 2), tower.base + j * .55 + .3 + .02 * (chance(id, 5) - .5), e, w, .47 + .05 * (chance(id, 6) - .5), id);
+      }
     }
     for (const x of [-.72, .72]) {
       s.box(x, 21.6, e, 1.08, 2.6, .13, trim);
@@ -261,7 +309,10 @@ function material() {
     shader.vertexShader = vars + 'attribute vec3 surface, laid;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nfabric=surface; localPoint=position; faceNormal=normal; laying=laid;');
     shader.fragmentShader = vars + shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n'+SCAN_GLSL)
+      .replace('#include <common>', `#include <common>\n${SCAN_GLSL}
+        // For the snow: the slope without its stones or shingles; and it stays
+        // on these steep roofs, which are rough.
+        #define SNOW_NORMAL normalize(normalize(vNormal) + (fabric.x == 1. && faceNormal.y > .4 ? .7 : 0.)*upV)`)
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         vec3 side = abs(faceNormal.y)>.999 ? vec3(1.,0.,0.) : normalize(vec3(faceNormal.z,0.,-faceNormal.x));
@@ -276,7 +327,7 @@ function material() {
         }
         // A cut stone of the arch's ring: plain dressed stone, its own shade
         // and grain, with a joint round it.
-        float cut = step(1.5, laying.z), joint = 0.;
+        float cut = step(1.5, laying.z) * step(laying.z, 199.), joint = 0.;
         if (cut > .5) {
           float tens = floor(laying.y/10. + .5);
           vec2 at = vec2(laying.x*.234, laying.y - 10.*tens);
@@ -287,10 +338,25 @@ function material() {
           layer = 2.; deep = .012;
           tile = at/1.1 + fract(laying.z*vec2(.618,.383));
         }
+        // The church's corner stones: coarse grained, each cut from elsewhere.
+        float quoin = step(199.5, laying.z);
+        if (quoin > .5) {
+          layer = 2.; deep = .03;
+          tile = laying.xy/.8 + fract(laying.z*vec2(.618,.383));
+        }
+        // (Snow lies smooth over the shingles.)
+        if (layer == 1.) deep *= 1. - .85*smoothstep(.2,.8,uSnow);
         vec2 relief;
         vec4 sampleColour = scanAt(tile,layer,dFdx(tile),dFdy(tile),relief);
         diffuseColor.rgb *= mix(vec3(1.),sampleColour.rgb,layer==2. ? .58 : .91);
         if (cut > .5) diffuseColor.rgb *= mix(.8,1.12,fract(laying.z*.754))*(.62+.55*sampleColour.a)*mix(1.,.42,joint);
+        if (quoin > .5) {
+          // Weathered: pits, stains and a paler bloom, in patches.
+          vec2 q = laying.xy + laying.z*vec2(3.7,1.9);
+          float blotch = .5 + .25*sin(q.x*9. + 2.*sin(q.y*7.)) + .25*sin(q.y*13. + 2.*sin(q.x*11.));
+          diffuseColor.rgb *= (.5 + .75*sampleColour.a)*mix(.82,1.12,blotch);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.47,.4,.32), .22*blotch*sampleColour.a);
+        }
         diffuseColor.rgb *= .57+.43*smoothstep(-5.,-1.,localPoint.y);
       `)
       .replace('#include <normal_fragment_maps>', `

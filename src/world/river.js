@@ -8,7 +8,9 @@
 // one fades in: two at a time). Glacier melt: milky grey-green, clear only
 // in the last few decimetres at the edge.
 import { BufferGeometry, ShapeUtils, Vector2, Color, DataTexture, DataUtils, Float32BufferAttribute, Group, HalfFloatType, IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, RedFormat, Vector3 } from 'three';
-import { BANK, JOIN, OUTLET, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
+import { BANK, JOIN, OUTLET, RIVER, RIVER_REACH, carved, riverAt, stations } from '../sim/routes.js';
+import { riverRocks, rockRadius } from '../sim/rocks.js';
+import { SCAN, SCAN_GLSL, scanUniform } from './scans.js';
 import { heightAt } from '../sim/terrain.js';
 import { LOCATION } from '../sim/location.js';
 import { addGroundDetail, groundTint } from './ground.js';
@@ -18,32 +20,6 @@ import { addSnowCover } from './snow.js';
 import { FLOAT_GLSL } from '../view/floatRipples.js';
 import { waterUniforms } from './water.js';
 import { LAYER } from './layers.js';
-
-/** Stations every `step` m (smoothly between the baked ones), with the way it flows. */
-function stations(step, keep) {
-  const out = [];
-  const n = Math.floor(RIVER.at(-1).s / step);
-  let i = 1;
-  const lerp = (a, b, t) => a + (b - a) * t;
-  for (let k = 0; k <= n; k++) {
-    const s = k * step;
-    while (i < RIVER.length - 1 && RIVER[i].s < s) i++;
-    const a = RIVER[i - 1];
-    const b = RIVER[i];
-    const t = Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s)));
-    if (b.start) { out.push({ s, keep: false }); continue; } // (between one river and the next)
-    const p = a.start ? a : RIVER[Math.max(0, i - 2)];
-    const q = RIVER[i + 1]?.start === false ? RIVER[i + 1] : b;
-    // The heading changes evenly from piece to piece.
-    const dx = lerp(b.x - p.x, q.x - a.x, t);
-    const dz = lerp(b.z - p.z, q.z - a.z, t);
-    const l = Math.hypot(dx, dz);
-    const o = { s, x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), left: lerp(a.left, b.left, t), right: lerp(a.right, b.right, t), level: lerp(a.level, b.level, t), rapid: lerp(a.rapid, b.rapid, t), v: lerp(a.v, b.v, t), phase: lerp(a.phase, b.phase, t), dx: dx / l, dz: dz / l };
-    o.keep = keep(o);
-    out.push(o);
-  }
-  return out;
-}
 
 /** A strip across the river at each station: `across(o)` gives the offsets (m, + left). */
 function strip(list, across, vertex) {
@@ -112,74 +88,83 @@ function bed(texture) {
   return mesh;
 }
 
-/** Boulders laid along both banks, half in the water: the river's armour. */
+/** The boulders along both banks and in the rapids (src/sim/rocks.js: planes hit them). */
 function boulders() {
   const root = new Group();
-  // A lump: an icosahedron pushed about.
-  const lump = new IcosahedronGeometry(1, 0);
+  const lump = new IcosahedronGeometry(1, 1);
   const p = lump.attributes.position;
   const v = new Vector3();
   for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    // (By where the corner is, so that the faces sharing it stay joined.)
-    v.multiplyScalar(0.8 + 0.4 * Math.abs(Math.sin(v.x * 12.9 + v.y * 78.2 + v.z * 37.7)));
+    v.fromBufferAttribute(p, i).normalize();
+    v.multiplyScalar(rockRadius(v.x, v.y, v.z));
     p.setXYZ(i, v.x, v.y, v.z);
   }
-  lump.computeVertexNormals();
-  const mat = addSnowCover(addCloudShadows(new MeshLambertMaterial({ color: '#ffffff' })));
-  let seed = 11;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  lump.deleteAttribute('uv');
+  lump.computeVertexNormals(); // (each face its own: broken stone)
+  const mat = addSnowCover(addCloudShadows(stone(new MeshLambertMaterial({ color: '#ffffff' }))));
   const o = new Object3D();
   const c = new Color();
-  let batch = [];
-  const finish = () => {
-    if (!batch.length) return;
-    const m = new InstancedMesh(lump, mat, batch.length);
-    batch.forEach(([matrix, colour], i) => {
-      m.setMatrixAt(i, matrix);
-      m.setColorAt(i, colour);
-    });
+  const { rocks } = riverRocks();
+  // (In stretches, so those out of sight aren't drawn.)
+  for (let from = 0; from < rocks.length;) {
+    let to = from;
+    while (to < rocks.length && rocks[to].s >= rocks[from].s && rocks[to].s - rocks[from].s < 180) to++;
+    const m = new InstancedMesh(lump, mat, to - from);
+    for (let i = from; i < to; i++) {
+      const k = rocks[i];
+      o.position.set(k.x, k.y, k.z);
+      o.quaternion.set(...k.q);
+      o.scale.set(...k.size);
+      o.updateMatrix();
+      m.setMatrixAt(i - from, o.matrix);
+      m.setColorAt(i - from, c.setRGB(...k.tone));
+    }
     m.computeBoundingSphere();
-    m.receiveShadow = true;
+    m.receiveShadow = m.castShadow = true;
     root.add(m);
-    batch = [];
-  };
-  const list = stations(0.8, (q) => Math.max(Math.abs(q.x), Math.abs(q.z)) < RIVER_REACH - 70);
-  let done = 0;
-  for (const q of list) {
-    if (!q.keep) continue;
-    // (In stretches, so those out of sight aren't drawn.)
-    if (q.s - done > 260) { finish(); done = q.s; }
-    for (const side of [1, -1]) {
-      // Thicker in some places than others; none on a few gravelly stretches.
-      const heap = Math.sin(q.s / 23 + side) + Math.sin(q.s / 61 + 2 * side);
-      if (rnd() > 0.62 + 0.28 * heap) continue;
-      const size = 0.22 + 0.5 * rnd() ** 2;
-      const u = side * ((side > 0 ? q.left : q.right) + (rnd() + rnd() - 0.75) * 1.3);
-      const x = q.x + q.dz * u + (rnd() - 0.5) * 0.6;
-      const z = q.z - q.dx * u + (rnd() - 0.5) * 0.6;
-      o.position.set(x, heightAt(x, z) + size * 0.12, z);
-      o.rotation.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3);
-      o.scale.set(size * (0.8 + 0.6 * rnd()), size * (0.55 + 0.35 * rnd()), size * (0.8 + 0.5 * rnd()));
-      o.updateMatrix();
-      const tone = 0.2 + 0.2 * rnd();
-      batch.push([o.matrix.clone(), c.setRGB(tone, tone * (0.95 + 0.03 * rnd()), tone * (0.84 + 0.1 * rnd())).clone()]);
-    }
-    // And right across a rapid, standing out of the water.
-    if (q.rapid && rnd() < 0.55 * q.rapid) {
-      const size = 0.45 + 0.75 * rnd() ** 2;
-      const u = -q.right + (q.left + q.right) * rnd();
-      const [x, z] = [q.x + q.dz * u, q.z - q.dx * u];
-      o.position.set(x, Math.max(heightAt(x, z), q.level - 0.35 * size) + size * 0.1, z);
-      o.rotation.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3);
-      o.scale.set(size * (0.8 + 0.6 * rnd()), size * (0.6 + 0.3 * rnd()), size * (0.8 + 0.5 * rnd()));
-      o.updateMatrix();
-      const tone = 0.24 + 0.2 * rnd();
-      batch.push([o.matrix.clone(), c.setRGB(tone, tone * 0.97, tone * 0.9).clone()]);
-    }
+    from = to;
   }
-  finish();
   return root;
+}
+
+/** A real rock's face (scans.js), laid on from three sides; darker and wet by the water. */
+function stone(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.scans = scanUniform();
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockAt; varying vec3 vRockFace; varying mat3 vRockTurn;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          mat3 m = mat3(instanceMatrix);
+          vec3 size = vec3(length(m[0]), length(m[1]), length(m[2]));
+          // (In metres, along the rock's own axes; each its own part of the picture.)
+          vRockAt = position * size + fract(instanceMatrix[3].xyz * 0.37) * 5.0;
+          vRockFace = normalize(normal / size);
+          vRockTurn = mat3(modelViewMatrix) * mat3(m[0] / size.x, m[1] / size.y, m[2] / size.z);
+        }`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vRockAt; varying vec3 vRockFace; varying mat3 vRockTurn;
+        ${SCAN_GLSL}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec3 w = pow(abs(normalize(vRockFace)), vec3(4.0));
+          w /= w.x + w.y + w.z;
+          const float SIZE = 1.4; // m a picture covers
+          vec3 at = vRockAt / SIZE, dx = dFdx(at), dy = dFdy(at);
+          vec2 sx, sy, sz;
+          vec4 cx = scanAt(at.zy, ${SCAN.rock}.0, dx.zy, dy.zy, sx);
+          vec4 cy = scanAt(at.xz, ${SCAN.rock}.0, dx.xz, dy.xz, sy);
+          vec4 cz = scanAt(at.xy, ${SCAN.rock}.0, dx.xy, dy.xy, sz);
+          vec4 rock = cx * w.x + cy * w.y + cz * w.z;
+          // (Its cracks dark, as they are.)
+          diffuseColor.rgb *= rock.rgb * (0.55 + 0.9 * rock.a);
+          vec3 lean = vec3(0.0, sx.y, sx.x) * w.x + vec3(sy.x, 0.0, sy.y) * w.y + vec3(sz.x, sz.y, 0.0) * w.z;
+          normal = normalize(normal - vRockTurn * clamp(lean * 0.12, -0.9, 0.9));
+        }`);
+  };
+  material.customProgramCacheKey = () => 'riverRock';
+  return material;
 }
 
 /**

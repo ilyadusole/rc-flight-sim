@@ -6,13 +6,13 @@
 // everything else goes darker and trees and planes against the light turn to
 // silhouettes. Look close to it and it dazzles: the glow spreads until a
 // plane near the sun is all but lost in it, so keep out of it. An FPV camera's lens shows faint ghosts too, in a line through
-// the middle. Hills, trees and buildings in front of the sun block it, and
-// cloud and mist dim it.
+// the middle. Hills, trees and buildings in front of the sun block it, so
+// does a cloud while it's over the sun, and mist dims it.
 import { CustomBlending, AddEquation, Color, Matrix4, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector2, Vector3 } from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { heightAt } from '../sim/terrain.js';
 import { Obstacles } from '../sim/obstacles.js';
-import { cloudUniforms } from '../world/clouds.js';
+import { CLOUD_GLSL, cloudUniforms } from '../world/clouds.js';
 import { clearOfHills } from '../world/hillShade.js';
 
 const _f = new Vector3();
@@ -25,6 +25,8 @@ const smooth = (a, b, x) => {
 
 const glareMaterial = () => new ShaderMaterial({
   uniforms: {
+    ...cloudUniforms,
+    from: { value: new Vector3() }, // where you look from
     toWorld: { value: new Matrix4() }, // from the screen to directions
     sunDir: { value: new Vector3(0, 1, 0) },
     sunAt: { value: new Vector2() }, // on the screen (-1..1)
@@ -37,9 +39,21 @@ const glareMaterial = () => new ShaderMaterial({
   },
   vertexShader: /* glsl */ `
     uniform mat4 toWorld;
+    uniform vec3 from;
     varying vec2 vAt;
     varying vec3 vDir;
+    varying float vClear;
+    ${CLOUD_GLSL}
     void main() {
+      // The cloud over the sun from here, the very one whose shadow you'd be
+      // in (clouds.js): at its base, and a little way up its side.
+      float up = max(cloudSunDir.y, 0.08);
+      float cloud = 0.0;
+      for (int i = 0; i < 2; i++) {
+        float rise = cloudShape.x + float(i) * 0.25 * cloudShape.y - from.y;
+        if (rise > 0.0) cloud = max(cloud, cloudDensity(from.xz + cloudSunDir.xz / up * rise) * (1.0 - 0.3 * float(i)));
+      }
+      vClear = 1.0 - 0.96 * smoothstep(0.0, 0.8, cloud);
       vAt = position.xy;
       vDir = (toWorld * vec4(position.xy, 1.0, 1.0)).xyz;
       gl_Position = vec4(position.xy, 0.0, 1.0);
@@ -49,6 +63,7 @@ const glareMaterial = () => new ShaderMaterial({
     uniform float glow; uniform float dim; uniform float dazzle; uniform float lens; uniform vec3 tint;
     varying vec2 vAt;
     varying vec3 vDir;
+    varying float vClear;
     float ghost(vec2 at, float along, float size) {
       return 1.0 - smoothstep(size * 0.7, size, length(at - sunAt * vec2(aspect, 1.0) * along));
     }
@@ -62,17 +77,17 @@ const glareMaterial = () => new ShaderMaterial({
       float halo = (0.95 + 1.3 * dazzle) * exp(-deg / (4.2 + 5.5 * dazzle)) * (0.8 + 0.4 * rays) + (0.42 + 0.75 * dazzle) * exp(-deg / (12.0 + 7.0 * dazzle));
       float veil = (0.07 + 0.16 * dazzle) / (1.0 + deg * deg / 500.0);
       // Whitest in the middle, the sun's own colour further out.
-      vec3 c = (burnt * mix(tint, vec3(1.0), 0.8) + halo * mix(tint, vec3(1.0), 0.35) + veil * tint) * glow;
+      vec3 c = (burnt * mix(tint, vec3(1.0), 0.8) + halo * mix(tint, vec3(1.0), 0.35) + veil * tint) * glow * vClear;
       if (lens > 0.0) {
         vec2 at = vAt * vec2(aspect, 1.0);
-        c += lens * glow * (ghost(at, -0.35, 0.09) * vec3(0.05, 0.09, 0.06) + ghost(at, -0.8, 0.2) * vec3(0.05, 0.035, 0.06)
+        c += lens * glow * vClear * (ghost(at, -0.35, 0.09) * vec3(0.05, 0.09, 0.06) + ghost(at, -0.8, 0.2) * vec3(0.05, 0.035, 0.06)
           + ghost(at, 0.45, 0.045) * vec3(0.1, 0.07, 0.03) + ghost(at, -1.25, 0.12) * vec3(0.03, 0.05, 0.08));
       }
       // (A little grain, or the veil shows in bands.)
       c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
       c = 1.0 - exp(-max(c, 0.0) * 1.25);
       // Over a picture closed down by dim: c + picture * (1 - c) * (1 - dim).
-      float cover = 1.0 - (1.0 - max(c.r, max(c.g, c.b))) * (1.0 - dim);
+      float cover = 1.0 - (1.0 - max(c.r, max(c.g, c.b))) * (1.0 - dim * vClear);
       gl_FragColor = vec4(c, cover);
     }`,
   transparent: true,
@@ -138,6 +153,7 @@ export class SunGlare {
     u.dazzle.value = this.dazzle;
     u.lens.value = lens ? 1 : 0;
     u.aspect.value = camera.aspect;
+    u.from.value.copy(camera.position);
     u.sunDir.value.copy(sun);
     // Warmer the lower it is.
     const low = 1 - smooth(0, 25, world.sunElevation);
@@ -162,21 +178,20 @@ export class SunGlare {
     renderer.autoClear = auto;
   }
 
-  /** How much of the sun gets through (0-1): the ground, scenery and clouds in the way. */
+  /** How much of the sun gets through (0-1): the ground and scenery in the way (clouds: the shader). */
   #visible(from, sun, obstacles) {
     let through = clearOfHills(from.x, from.y, from.z);
-    // Clouds: by the cover (their pattern is worked out on the GPU, which
-    // can't be matched here): a few scattered ones barely dim it, overcast
-    // hides the sun.
-    through *= 1 - 0.95 * smooth(0.35, 0.85, cloudUniforms.cloudCover.value);
+    // (Overcast, there's no gap to look through.)
+    through *= 1 - 0.95 * smooth(0.8, 0.95, cloudUniforms.cloudCover.value);
     // Along the ray for 300 m: the ground, then trees and buildings.
     const near = [];
     for (let d = 1; d < 300 && through > 0.02; d += d < 40 ? 1.5 : 4) {
       const x = from.x + sun.x * d;
       const y = from.y + sun.y * d;
       const z = from.z + sun.z * d;
-      if (y < heightAt(x, z)) return 0;
-      if (y > 60) break; // (above everything)
+      const ground = heightAt(x, z);
+      if (y < ground) return 0;
+      if (y > ground + 60) continue; // (above everything here)
       for (const s of obstacles.near(x, z, 1, near)) {
         const hit = Obstacles.test(s, x, y, z);
         if (hit) through *= hit.soft ? 0.55 + 0.4 * (hit.sparse ?? 0) : 0;

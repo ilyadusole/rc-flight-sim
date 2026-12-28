@@ -9,7 +9,7 @@
 //
 // Types (setType): fair-weather cumulus, towering cumulus, stratocumulus,
 // cirrus only, or cumulus with cirrus above.
-import { HILL_VERTEX, hillUniforms } from './hillShade.js';
+import { HILL_GLSL, hillUniforms } from './hillShade.js';
 import { Mesh, PlaneGeometry, ShaderMaterial, Color, Vector2, Vector3, Vector4, DoubleSide, ShaderChunk } from 'three';
 import { fog4, FIELD_GLSL } from './volfog.js';
 
@@ -440,7 +440,7 @@ export function addCloudShadows(material) {
     // to a cloud's shadow): worked out once per vertex, not per pixel, as
     // their many overlapping layers would make it costly.
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vCloudWorld;\n${HILL_VERTEX}\n#ifdef CLOUD_PER_VERTEX\n${UNIFORM_DECLS}\nvarying float vCloudShade;\n${NOISE}\n#endif`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vCloudWorld;\nvarying float vHillSun;\n${HILL_GLSL}\n#ifdef CLOUD_PER_VERTEX\n${UNIFORM_DECLS}\nvarying float vCloudShade;\n${NOISE}\n#endif`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         vCloudWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
         #ifdef USE_INSTANCING
@@ -455,7 +455,7 @@ export function addCloudShadows(material) {
         }
         #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORM_DECLS}\n${PLANE_DECLS}\nvarying vec3 vCloudWorld;\nvarying float vHillSun;\n#ifdef CLOUD_PER_VERTEX\nvarying float vCloudShade;\n#endif\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n${UNIFORM_DECLS}\n${PLANE_DECLS}\nvarying vec3 vCloudWorld;\nvarying float vHillSun;\n#ifdef FAR_GROUND\n${HILL_GLSL}\n#endif\n#ifdef CLOUD_PER_VERTEX\nvarying float vCloudShade;\n#endif\n${NOISE}`)
       .replace('#include <lights_fragment_begin>', `
         #define SUN_SHADE
         float sunShade;
@@ -472,7 +472,12 @@ export function addCloudShadows(material) {
           // beyond it from the sun.
           shade *= 1.0 - planeShade(vCloudWorld);
           // The hills between here and the sun (hillShade.js).
-          sunShade = shade * smoothstep(-1.0, 0.0, vHillSun);
+          #ifdef FAR_GROUND
+          float hills = hillSun(vCloudWorld); // (mountains: their cells are too large to do it by corner)
+          #else
+          float hills = vHillSun;
+          #endif
+          sunShade = shade * smoothstep(-1.0, 0.0, hills);
         }
         #include <lights_fragment_begin>`);
   };

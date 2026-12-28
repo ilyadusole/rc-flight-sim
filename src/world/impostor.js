@@ -34,7 +34,7 @@ const TALL = 2;
 /** ... and drawn this many times finer first. */
 const FINE = 4;
 /** The card's half-size, in unit crowns (the leaf cards reach ~1.35). */
-const FRAME = 1.45;
+export const FRAME = 1.45;
 /** ... and up and down for a conifer, which is one unit high, not two. */
 export const CONIFER_FRAME = 0.6;
 

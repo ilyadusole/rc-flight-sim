@@ -563,6 +563,13 @@ def main():
             i, j = (d_.bounds.top - lat) / d_.res[1] - .5, (lon - d_.bounds.left) / d_.res[0] - .5
             m = (lon >= deg) & (lon < deg + 1)
             fine[m] = ndimage.map_coordinates(a_, [i[m], j[m]], order=1, mode='nearest')
+    # And which way it leans, for the light: the drawn terrain is too coarse
+    # there (src/world/farSlopes.js). A normal's x and z, at 30 m.
+    lean = ndimage.gaussian_filter(fine, 1.2)
+    sz, sx = np.gradient(lean, px)
+    long = np.sqrt(1 + sx * sx + sz * sz)
+    slopes = np.stack([-sx / long, -sz / long, np.zeros_like(long)], -1) * 127.5 + 127.5
+    slopes = slopes.reshape(n // 2, 2, n // 2, 2, 3).mean((1, 3))
     ribs = sum(k * (ndimage.gaussian_filter(fine, 1) - ndimage.gaussian_filter(fine, s / px)) for s, k in ((60, .035), (160, .014)))
     far_rgb *= (1 + .42 * np.tanh(ribs))[..., None]
 
@@ -617,6 +624,7 @@ def main():
         origin=dict(lat=round(lat0, 7), lon=round(lon0, 7), height=origin, trueNorth=round(-bearing, 2), geoid=46.5),
         terrain=heights(near, CELL, -HALF, 'cm', 40), far=heights(far, FAR_CELL, -FAR, 'dm', 10),
         ground=dict(size=2 * HALF, x0=-HALF, z0=-HALF, jpg=jpg(near_img, 82)), farGround=dict(size=2 * FAR, x0=-FAR, z0=-FAR, jpg=jpg(far_rgb, 80)),
+        farSlopes=dict(size=2 * FAR, x0=-FAR, z0=-FAR, jpg=jpg(slopes, 82, subsampling=0)),
         trees=trees, treeKinds=tree_kinds, bushes=bushes, buildings=buildings, roads=roads, piers=piers, bridges=bridges,
         shore=[round(float(v), 1) for q in shore[:-1] for v in q],
         river={'path': stations(path), 'side': stations(side)})

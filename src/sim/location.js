@@ -330,6 +330,7 @@ const BOHINJ = {
     runway: { x: -285, z: -512, length: 110, width: 16 },
     field: { x: -285, z: -512, r: 60 }, pilotPad: null, cars: [],
     windsock: { x: -250, z: -498, height: 5 },
+    noTrees: [{ x: 28.5, z: -60.5, r: 3.5 }], // (the church's spire, as the laser saw it)
     // Levelled for take-offs: there, by the bridge and in the village (launch.js).
     levels: [
       { x0: -350, x1: -222, z0: -530, z1: -495, y: -1.1, fade: 26 },

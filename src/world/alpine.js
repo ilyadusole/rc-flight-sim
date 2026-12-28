@@ -46,13 +46,25 @@ export function alpineGround() {
   return /* glsl */ `
         alpK = smoothstep(${from.toFixed(1)}, ${(from + 40).toFixed(1)}, vGroundWorld.y);
         if (alpK > 0.0) {
-          vec3 wn = normalize((vec4(vNormal, 0.0) * viewMatrix).xyz);
+          vec3 wn = normalize(mix(normalize((vec4(vNormal, 0.0) * viewMatrix).xyz), farN, farK));
           float steep = length(wn.xz) / max(wn.y, 0.2); // (1: 45 degrees)
           float lum = dot(g, vec3(0.2126, 0.7152, 0.0722));
           float top = max(g.r, max(g.g, g.b));
           float colourful = (top - min(g.r, min(g.g, g.b))) / max(top, 1e-3);
           // What the photo shows: turf (not grey rock or a track), or woods.
           float wood = 1.0 - smoothstep(0.035, 0.075, lum);
+          {
+            // Woods across the valley under snow: thick here and thin there,
+            // spruce darker than beech, each stand its own, down to clumps
+            // of crowns where they can be seen.
+            float away = length(vGroundWorld - cameraPosition);
+            farLook = alpK * max(farK, 0.85 * smoothstep(450.0, 1300.0, away));
+            float res = max(length(dFdx(p)), length(dFdy(p)));
+            float stand = 0.55 * (gNoise(p / 310.0 + 1.7) - 0.5) + 0.6 * (gNoise(p / 97.0 + 4.1) - 0.5)
+              + 0.8 * (gNoise(p / 34.0 + 8.3) - 0.5) * (1.0 - smoothstep(12.0, 34.0, res))
+              + 1.0 * (gNoise(p / 11.0 + 2.9) - 0.5) * (1.0 - smoothstep(4.0, 11.0, res));
+            farWood = farLook * wood * clamp(0.70 + 0.9 * stand + 7.0 * (0.034 - lum), 0.12, 1.0);
+          }
           alpMeadow = alpK * smoothstep(0.17, 0.33, colourful) * (1.0 - wood);
 
           // Broad and middling patches, pulled about so nothing repeats.

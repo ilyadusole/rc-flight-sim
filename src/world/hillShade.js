@@ -18,11 +18,10 @@ map.needsUpdate = true;
 
 export const hillUniforms = { hillMap: { value: map }, hillScale: { value: new Vector2(1 / TERRAIN_SIZE, 1 / NEAR) } };
 
-/** (Vertex shader) At p (m): -1 or less in the hills' shadow .. 0 or more clear of it. */
-export const HILL_VERTEX = /* glsl */ `
+/** (GLSL) hillSun(p), p in m: -1 or less in the hills' shadow .. 0 or more clear of it. */
+export const HILL_GLSL = /* glsl */ `
 uniform sampler2D hillMap;
 uniform vec2 hillScale;
-varying float vHillSun;
 float hillSun(vec3 p) {
   float wide = (p.y - texture2D(hillMap, p.xz * hillScale.x + 0.5).r) / 8.0;
   vec2 at = p.xz * hillScale.y;

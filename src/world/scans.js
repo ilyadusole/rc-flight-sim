@@ -20,6 +20,9 @@ const FILES = {
   meadow: new URL('./scans/meadow.webp', import.meta.url).href, // a mountain meadow from the air, 15 m
   trail: new URL('./scans/trail.webp', import.meta.url).href, // a stony mountain track, 2 m
 };
+if (LOCATION.data?.river || LOCATION.layout.alpine) Object.assign(FILES, {
+  rock: new URL('./scans/rock.webp', import.meta.url).href, // a boulder's face, 2 m
+});
 if (LOCATION.layout.bohinj) Object.assign(FILES, {
   pebbles: new URL('./bohinjScans/pebbles.webp', import.meta.url).href,
 });

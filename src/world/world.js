@@ -1102,7 +1102,7 @@ export class World {
     const town = LOCATION.layout.bohinj && village();
     if (town) {
       const width = this.quality === QUALITY.low ? 256 : this.quality === QUALITY.medium ? 512 : 768;
-      lakeMirror(lake.water, town, this.obstacles.trees, width, waterUniforms);
+      this.mirror = lakeMirror(lake.water, town, width, waterUniforms);
     }
     const more = [
       this.ponds,
@@ -1219,6 +1219,7 @@ export class World {
       lod.setSeason(day);
       this.#syncTwigs(lod);
     }
+    this.mirror?.season();
     // Reveal the seasonal brushwood as leaves fall.
     this.twigsOn = s.bare > 0.02 || (this.lods ?? []).some((l) => l.bare.some((b) => b > 0.02));
     for (const m of this.twigMeshes) m.visible = this.twigsOn;
@@ -1264,6 +1265,7 @@ export class World {
     this.lods = [];
     const before = this.scene.children.length;
     this.#trees();
+    if (this.fluffy) this.mirror?.trees(this.lods, this.impAtlas);
     const ob = this.obstacles;
     const q = this.quality;
     const near = { nearDetail: q.bushNear, nearRadius: Math.min(q.nearRadius, 250) };

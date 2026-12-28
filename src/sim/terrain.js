@@ -8,7 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
-import { onApproach, withApproach, withLake } from './bohinj.js';
+import { onApproach, withApproach, withLake, withShore } from './bohinj.js';
 import { alpineHeight } from './dolomites.js';
 import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
@@ -101,6 +101,11 @@ function farTerrain() {
   const t = LOCATION.data.far;
   const bytes = Uint8Array.from(atob(t.dm), (c) => c.charCodeAt(0));
   return { ...t, dm: new Int16Array(bytes.buffer) };
+}
+
+/** The heights round about ({ n, cell, x0, z0, dm }), or null without any. */
+export function farHeights() {
+  return LOCATION.data?.far ? (farGrid ??= farTerrain()) : null;
 }
 
 function sampleFar(x, z) {
@@ -258,8 +263,9 @@ export function gridHeight(ix, iz) {
  * river (src/sim/routes.js) carved into them: exact, finer than the grid.
  */
 export function heightAt(x, z) {
-  const h = gridSurfaceAt(x, z);
+  let h = gridSurfaceAt(x, z);
   if (!LOCATION.layout.bohinj) return withRiver(x, z, h + lakeCarve(x, z));
+  h = withShore(x, z, h, LOCATION.layout.lake.level);
   const kept = onApproach(x, z);
   return kept < 1 ? withRiver(x, z, h) * (1 - kept) + h * kept : h;
 }

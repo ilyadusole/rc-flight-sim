@@ -547,6 +547,9 @@ graphics card's time, and draws and triangles for each part of the scenery
 results* copies the last ten seconds as text, with the longest frames and what
 was done in each. *Colour the levels of detail*
 paints detailed trees, plain ones and flat pictures different colours.
+*Show position* puts the field, the plane's and camera's positions (metres east
+and south) and the spot in the middle of the view on the screen, to report
+problems by; tap it to copy it.
 
 Leafy trees and bushes switch to distant pictures according to crown size,
 camera height and zoom. Small hedges switch sooner than mature trees.
@@ -836,7 +839,8 @@ npm run train:eval -- --policy ml/runs/hold-hobbyzone-aeroscout/best.json
 
 See [ml/README.md](ml/README.md) for the tasks, rewards, observations and options.
 
-**AI flyers.** *Menu → Flying → AI flyers* puts up to six aeroplanes in the
+**AI flyers.** (*Show their labels* there turns off the names over them.)
+*Menu → Flying → AI flyers* puts up to six aeroplanes in the
 sky with you, each flown by small trained networks (`src/ml/aiFlyers.js`,
 `src/ml/aiPilot.js`). A model with its take-off and landing skills flies a
 club day: taxi out (or carried out), take off into wind, circuits on the far

@@ -228,3 +228,29 @@ export function roadAt(x, z) {
   }
   return kind;
 }
+
+/** The river's stations every `step` m (smoothly between the baked ones), with the way it flows. */
+export function stations(step, keep) {
+  const out = [];
+  const n = Math.floor(RIVER.at(-1).s / step);
+  let i = 1;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  for (let k = 0; k <= n; k++) {
+    const s = k * step;
+    while (i < RIVER.length - 1 && RIVER[i].s < s) i++;
+    const a = RIVER[i - 1];
+    const b = RIVER[i];
+    const t = Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s)));
+    if (b.start) { out.push({ s, keep: false }); continue; } // (between one river and the next)
+    const p = a.start ? a : RIVER[Math.max(0, i - 2)];
+    const q = RIVER[i + 1]?.start === false ? RIVER[i + 1] : b;
+    // The heading changes evenly from piece to piece.
+    const dx = lerp(b.x - p.x, q.x - a.x, t);
+    const dz = lerp(b.z - p.z, q.z - a.z, t);
+    const l = Math.hypot(dx, dz);
+    const o = { s, x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), left: lerp(a.left, b.left, t), right: lerp(a.right, b.right, t), level: lerp(a.level, b.level, t), rapid: lerp(a.rapid, b.rapid, t), v: lerp(a.v, b.v, t), phase: lerp(a.phase, b.phase, t), dx: dx / l, dz: dz / l };
+    o.keep = keep(o);
+    out.push(o);
+  }
+  return out;
+}

@@ -14,6 +14,7 @@ import { AircraftPreview } from './ui/preview.js';
 import { Input } from './input/input.js';
 import { TouchControls, isTouchDevice } from './input/touch.js';
 import { CameraRig, CAMERA_LABELS } from './view/cameras.js';
+import { PositionBox, whereabouts } from './view/whereabouts.js';
 import { SmokeTrail } from './view/smoke.js';
 import { Wake } from './view/wake.js';
 import { water, waterAt, waterBase } from './sim/water.js';
@@ -910,8 +911,9 @@ const panel = new Panel(document.getElementById('panel'), {
     `${LOCATION.name} · ${qualityPreset(settings).name} · ${CAMERA_LABELS[rig.mode]} · day ${settings.dayOfYear}, ${settings.timeOfDay} h · snow ${Math.round(world.snow.cover * 100)}%`,
     `Scenery distance ${settings.viewDistance || 'unlimited'} · grass ${settings.grassDistance} · ${settings.aiFlyers} AI flyers · ${settings.fpsLimit ? `limit ${settings.fpsLimit} fps` : 'no frame rate limit'} · vsync ${settings.vsync ? 'on' : 'off'} · ${window.innerWidth}×${window.innerHeight} at ${window.devicePixelRatio}×`,
     navigator.userAgent,
+    ...position(),
     '',
-  ]),
+  ]) || position().join('\n'),
   onRestartChallenge: () => {
     challenges.restart();
     resetAircraft();
@@ -924,6 +926,13 @@ const panel = new Panel(document.getElementById('panel'), {
   onNetRetune: () => challenges.restart(), // (the insect net changed: a new one, and start again)
   onClose: () => setMenu(false),
 });
+
+// Where you are, on the screen and in the results you copy (Menu → Debug).
+const positionBox = new PositionBox((text) => toast(text));
+function position() {
+  const plane = ai.pilots.find((p) => p.id === watching)?.pilot.ac ?? aircraft;
+  return whereabouts({ field: LOCATION.id, plane, camera: rig.camera, view: CAMERA_LABELS[rig.mode], heightAt: ground.heightAt });
+}
 
 // On-screen sticks and buttons (shown on touch screens; see Transmitter tab).
 const touch = new TouchControls({
@@ -1310,7 +1319,7 @@ function frame(now) {
   // (AI flyers are drawn the same way, alongside them.)
   const others = ai.peers.size ? new Map([...mp.peers, ...ai.peers]) : mp.peers;
   perf.mark('Other planes', true);
-  const hit = peers.update(others, dt, rig.camera, { aircraft, id: entry.id, solid, watching });
+  const hit = peers.update(others, dt, rig.camera, { aircraft, id: entry.id, solid, watching, aiLabels: settings.aiLabels });
   if (hit) {
     // Mid-air (or on the ground): the part that hit breaks off, and the other
     // player is told so they crash too (their view of us is a little older).
@@ -1417,6 +1426,7 @@ function frame(now) {
     vfov: rig.camera.fov,
     tilt: (settings.fpvTilt * Math.PI) / 180,
   });
+  positionBox.update(!!settings.debugPosition, now, position);
   perf.mark('Sound');
   // The sound is the plane you're watching: yours, or the AI flyer you
   // switched to (V). Bumps and crashes heard only from that one (the others'

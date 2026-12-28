@@ -66,6 +66,19 @@ it('runs the lake into the river with no step, in the water or its level', async
   }
 });
 
+it('keeps trees and bushes out of the church', async () => {
+  const { churchShapes } = await import('../src/sim/bohinj.js');
+  const { insideFootprint } = await import('../src/sim/buildings.js');
+  const { Obstacles } = await import('../src/sim/obstacles.js');
+  const obstacles = new Obstacles();
+  for (const b of churchShapes()) {
+    for (const t of [...obstacles.trees, ...obstacles.bushes]) {
+      expect(insideFootprint(b, t.x, t.z)).toBe(false);
+      if (t.w == null && t.h > 12) expect(Math.hypot(t.x - b.pts[0][0], t.z - b.pts[0][1])).toBeGreaterThan(8);
+    }
+  }
+});
+
 it('stands the church on its hill by the road, its porch and gate open', async () => {
   const { church, churchAt } = await import('../src/sim/bohinj.js');
   const { roadAt } = await import('../src/sim/routes.js');

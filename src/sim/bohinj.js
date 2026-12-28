@@ -92,6 +92,26 @@ export function withLake(x, z, h, level) {
   return lake + (channel(h, d, level) - lake) * w * w * (3 - 2 * w);
 }
 
+// The lake's bank, finer than the terrain grid (whose cells, 4 m by the
+// bridge and 30 m down the lake, meet the water in steps): from a hand under
+// the water at the mapped shoreline up to the ground that was there, SHORE_WIDE
+// m in. Not right by the bridge, where the river's banks begin.
+export const SHORE_WIDE = 10;
+export const SHORE_FROM = -15; // x: west of this
+export const WATERLINE = 0.1; // m under the water at the shoreline
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+/** The ground at (x, z), where the terrain grid has it at `h`. */
+export function withShore(x, z, h, level) {
+  if (x > SHORE_FROM) return h;
+  const d = shoreDistance(x, z);
+  if (d >= 40) return h;
+  if (d <= 0) return Math.min(h, level - Math.max(WATERLINE, shelf(-d)));
+  const bank = level - WATERLINE + 0.14 * ease(d) + 0.09 * Math.min(d, SHORE_WIDE);
+  const k = ease((SHORE_FROM - x) / 12);
+  return h + (bank + (Math.max(h, bank) - bank) * ease(d / SHORE_WIDE) - h) * k;
+}
+
 export const span = { centres: [-9,9], radius: 10, spring: -11, halfWidth: 4, halfLength: 24 };
 
 /**
@@ -141,7 +161,7 @@ export const yard = [
 ];
 
 /** The church's parts, as buildings for the collisions: { pts, y0, eave, ridge }. */
-const churchShapes = () => Object.values(church).map(({ x, z, w, d, base, eave, ridge }) => {
+export const churchShapes = () => Object.values(church).map(({ x, z, w, d, base, eave, ridge }) => {
   const pts = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, b]) => churchAt(x + (a * w) / 2, z + (b * d) / 2));
   const [cx, cz] = churchAt(x, z);
   const out = { pts, y0: base - 1, eave, ridge, kind: 'church' };

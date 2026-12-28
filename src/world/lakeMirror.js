@@ -1,8 +1,14 @@
 // Reflection-only geometry for Lake Bohinj. The camera stays in place and
 // the three batches are inverted about lake level. No recursive scene pass.
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget } from 'three';
+// The trees are the distant trees' own pictures (impostor.js), so they have
+// their real shapes, and go through the seasons and the snow with them.
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget } from 'three';
 import { heightAt } from '../sim/terrain.js';
 import { LAKE } from '../sim/lake.js';
+import { AZ, FRAME, ROWS } from './impostor.js';
+import { snowUniforms } from './snow.js';
+import { trunkThickness } from './species.js';
+import { leafUniforms } from './trees.js';
 
 function valley() {
   // Spend most samples close to the outlet. Distant ridges need only a silhouette.
@@ -25,27 +31,120 @@ function valley() {
   return g;
 }
 
-// Two triangles per nearby crown. In the small reflection buffer fine
-// branches would be subpixel and flicker as the camera moves.
-function woods(trees) {
-  const xyz = [], colours = [], offsets = [], indices = [];
-  for (const t of trees) {
-    if (Math.abs(t.x)>510 || Math.abs(t.z)>510) continue;
-    const w = t.crownW ?? t.h*.23;
-    const base = xyz.length/3;
-    for (const [dx,dy] of [[-1,0],[1,0],[-1,1],[1,1]]) {
-      xyz.push(t.x,t.y,t.z);
-      offsets.push(dx*w,dy*t.h,dx,dy);
-      colours.push(t.conifer ? .044 : .105,t.light*.57,.047);
-    }
-    indices.push(base,base+1,base+2,base+2,base+1,base+3);
-  }
-  const g = new BufferGeometry();
-  g.setIndex(indices);
-  g.setAttribute('position',new Float32BufferAttribute(xyz,3));
-  g.setAttribute('color',new Float32BufferAttribute(colours,3));
-  g.setAttribute('offset',new Float32BufferAttribute(offsets,4));
-  return g;
+const NEAR = 510; // m: trees further off are part of the hills
+// Each tree: its crown's picture, and a strip for its trunk below.
+const CARDS = new Float32Array([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0, -1,0,1, 1,0,1, 1,1,1, -1,1,1]);
+
+/**
+ * The trees of `lods` (CrownLod) near the lake, as one instanced batch.
+ * `season()` takes their leaves and colours from them again.
+ */
+export function mirrorTrees(lods, atlas) {
+  const from = [];
+  for (const lod of lods) lod.items.forEach((t, i) => { if (Math.abs(t.x) < NEAR && Math.abs(t.z) < NEAR) from.push([lod, i]); });
+  const g = new InstancedBufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(CARDS, 3));
+  g.setIndex([0,1,2, 0,2,3, 4,5,6, 4,6,7]);
+  g.instanceCount = from.length;
+  const make = (name, size) => {
+    const a = new InstancedBufferAttribute(new Float32Array(from.length * size), size);
+    g.setAttribute(name, a);
+    return a;
+  };
+  const at = make('aAt', 4), size = make('aSize', 4), leaf = make('aLeaf', 4), bark = make('aBark', 4);
+  from.forEach(([lod, i], k) => {
+    const e = lod.m[i].elements, t = lod.items[i];
+    const column = lod.solid[lod.shape[i]].geometry.attributes.aShape.getX(0);
+    at.setXYZW(k, e[12], e[13], e[14], Math.atan2(-e[2], e[0]));
+    size.setXYZW(k, Math.hypot(e[0], e[1], e[2]) * FRAME, Math.hypot(e[4], e[5], e[6]) * atlas.frame[column], atlas.column[column], t.y);
+    const c = lod.bark[i];
+    bark.setXYZW(k, c.r, c.g, c.b, 0.011 * t.h * trunkThickness(t));
+  });
+  const season = () => {
+    from.forEach(([lod, i], k) => leaf.setXYZW(k, lod.col[i].r, lod.col[i].g, lod.col[i].b, lod.bare[i]));
+    leaf.needsUpdate = true;
+  };
+  season();
+  return { geometry: g, season };
+}
+
+const LIT = /* glsl */ `
+  uniform vec3 uSunDir, uSkyHorizon;
+  uniform float uSnow, uSnowLine, uBare;
+  const vec3 SNOW = vec3(.9,.95,1.02);
+  // Snow lying at height y (world.js: all over, or above the snow line).
+  float snowAt(float y) { return max(uSnow, smoothstep(uSnowLine - 60., uSnowLine + 60., y)); }
+  vec4 lit(vec3 tint) {
+    float haze = smoothstep(180.,7200.,1./gl_FragCoord.w);
+    return vec4(mix(tint*clamp(uSkyHorizon.g*1.55,.12,1.15),uSkyHorizon,haze),1.);
+  }`;
+
+function treeMaterial(atlas, uniforms) {
+  return new ShaderMaterial({
+    side: DoubleSide,
+    uniforms: { ...uniforms, albedo: { value: atlas.albedo }, normals: { value: atlas.normal }, twigs: { value: atlas.bark } },
+    vertexShader: `
+      attribute vec4 aAt, aSize, aLeaf, aBark;
+      uniform vec3 uSunDir;
+      varying float height, trunk;
+      varying vec2 at;
+      flat out float side;
+      flat out vec4 leaf;
+      flat out vec3 wood, sun;
+      void main() {
+        // Seen as from under the water, where the reflection is seen from.
+        vec3 eye = cameraPosition;
+        eye.y = 2.*(${LAKE.level.toFixed(2)}) - eye.y;
+        vec2 to = normalize(eye.xz - aAt.xz);
+        vec3 right = vec3(to.y,0.,-to.x);
+        vec3 p = aAt.xyz;
+        trunk = position.z;
+        if (trunk > .5) {
+          p += right*position.x*aBark.w;
+          p.y = mix(aSize.w,aAt.y,position.y);
+        } else {
+          p += right*position.x*aSize.x;
+          p.y += position.y*aSize.y;
+        }
+        // The nearest of the pictures from the side.
+        side = mod(floor((atan(to.y,to.x) + aAt.w)/6.2831853*${AZ}. + .5) + ${AZ * 2}.,${AZ}.);
+        at = vec2((aSize.z + position.x*.5+.5)/${atlas.columns}., (side + clamp(position.y*.5+.5,.01,.99))/${ROWS.length * AZ}.);
+        leaf = aLeaf;
+        wood = aBark.rgb;
+        sun = vec3(dot(uSunDir,right),uSunDir.y,dot(uSunDir.xz,to));
+        height = p.y - (${LAKE.level.toFixed(2)});
+        p.y -= 2.*height;
+        gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
+      }`,
+    fragmentShader: `
+      ${LIT}
+      uniform sampler2D albedo, normals, twigs;
+      varying float height, trunk;
+      varying vec2 at;
+      flat in float side;
+      flat in vec4 leaf;
+      flat in vec3 wood, sun;
+      void main() {
+        if (height < 0.) discard;
+        vec4 a = texture2D(albedo,at), n = texture2D(normals,at), b = texture2D(twigs,at);
+        float snow = snowAt(height + (${LAKE.level.toFixed(2)}));
+        vec3 tint;
+        float on = a.a*step(leaf.a, n.a/max(a.a,.01) - .005);
+        if (trunk > .5) {
+          tint = wood*.6;
+        } else if (on > .3) {
+          vec3 facing = normalize(n.rgb/a.a*2. - 1.);
+          // (Darker in between the tufts, as leaves shade each other: fluffy.js.)
+          float deep = mix(.3,.85,smoothstep(.18,.79,a.g/a.a));
+          tint = leaf.rgb*a.rgb/a.a*deep*(.42 + .7*max(0.,dot(facing,sun)) + .22*facing.y);
+          tint = mix(tint,SNOW*(.55+.45*facing.y),.75*snow*smoothstep(-.1,.7,facing.y));
+        } else if (b.a > .22) {
+          tint = mix(wood,vec3(.1,.085,.075),.5)*b.r/b.a;
+          tint = mix(tint,SNOW,.3*snow);
+        } else discard;
+        gl_FragColor = lit(tint);
+      }`,
+  });
 }
 
 // Drop trim, railings and small window frames from the reflection. The
@@ -67,41 +166,44 @@ function skyline(source) {
   return g;
 }
 
-export function lakeMirror(water, town, trees, width, light) {
+/** The lake's reflections; its `trees(lods, atlas)` puts the woods in, `season()` keeps them up to date. */
+export function lakeMirror(water, town, width, light) {
   const scene = new Scene();
   const target = new WebGLRenderTarget(width, Math.round(width*9/16));
   const clear = new Color();
   water.userData.reflection = target.texture;
-  function add(geometry, crowns=false) {
+  const uniforms = { ...light, uSnow: snowUniforms.uSnow, uSnowLine: snowUniforms.uSnowLine, uBare: leafUniforms.uBare };
+  function add(geometry, hills=false) {
     const mat = new ShaderMaterial({
-      vertexColors:true, side: DoubleSide, uniforms:light,
+      vertexColors:true, side: DoubleSide, uniforms,
       vertexShader: `
         uniform vec3 uSunDir;
         varying vec3 tint;
         varying float height;
-        ${crowns ? 'attribute vec4 offset; varying vec2 leaf;' : ''}
+        varying float up;
         void main() {
           vec3 p = position;
-          ${crowns ? `
-            p.xz += vec2(viewMatrix[0].x,viewMatrix[2].x)*offset.x;
-            p.y += offset.y;
-            leaf = offset.zw;
-            tint = color * (.6 + .55*leaf.y);` : `
-            tint = color * (.62 + .52*max(0.,dot(normal,uSunDir)));`}
+          up = normal.y;
+          tint = color * (.62 + .52*max(0.,dot(normal,uSunDir)));
           height = p.y - (${LAKE.level.toFixed(1)});
           p.y -= 2.*height;
           gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
         }`,
       fragmentShader: `
+        ${LIT}
         varying vec3 tint;
-        varying float height;
-        uniform vec3 uSkyHorizon;
-        ${crowns ? 'varying vec2 leaf;' : ''}
+        varying float height, up;
         void main() {
           if (height < 0.) discard;
-          ${crowns ? 'if(length(vec2(leaf.x,(leaf.y-.58)*2.3))>1.) discard;' : ''}
-          float haze = smoothstep(180.,7200.,1./gl_FragCoord.w);
-          gl_FragColor = vec4(mix(tint*clamp(uSkyHorizon.g*1.55,.12,1.15),uSkyHorizon,haze),1.);
+          vec3 c = tint;
+          ${hills ? `
+          // (The wooded slopes: brown once the beeches are bare.)
+          float woods = smoothstep(11.,15.,height)*(1.-smoothstep(900.,1000.,height));
+          c = mix(c, vec3(.075,.062,.045)*(tint.g/.085), .7*uBare*woods);
+          float cover = smoothstep(.35,.7,up)*(1.-.55*woods);` : `
+          float cover = smoothstep(.45,.65,up);`}
+          c = mix(c, SNOW*(.7+.3*max(0.,uSunDir.y)), cover*snowAt(height + (${LAKE.level.toFixed(2)})));
+          gl_FragColor = lit(c);
         }`,
     });
     const mesh = new Mesh(geometry,mat);
@@ -109,8 +211,7 @@ export function lakeMirror(water, town, trees, width, light) {
     mesh.frustumCulled = false;
     scene.add(mesh);
   }
-  add(valley());
-  add(woods(trees),true);
+  add(valley(),true);
   add(skyline(town.geometry));
   water.onBeforeRender = (renderer, _, camera) => {
     const previous = renderer.getRenderTarget();
@@ -137,6 +238,22 @@ export function lakeMirror(water, town, trees, width, light) {
       child.geometry.dispose();
     }
   });
+  let woods = null;
+  return {
+    trees(lods, atlas) {
+      if (woods) {
+        scene.remove(woods.mesh);
+        woods.mesh.geometry.dispose();
+        woods.mesh.material.dispose();
+      }
+      const { geometry, season } = mirrorTrees(lods, atlas);
+      const mesh = new Mesh(geometry, treeMaterial(atlas, uniforms));
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      woods = { mesh, season };
+    },
+    season: () => woods?.season(),
+  };
 }
 
 export const bohinjReflection = `

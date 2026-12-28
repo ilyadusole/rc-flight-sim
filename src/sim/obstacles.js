@@ -22,8 +22,9 @@ import { JETTY, jettyAt, jettyPosts } from './jetty.js';
 import { heightAt, nearestLake } from './terrain.js';
 import { carved, riverAt } from './routes.js';
 import { lakeQ, LAKE } from './lake.js';
-import { shoreDistance, shoreMap, span, villageShapes } from './bohinj.js';
+import { churchShapes, shoreDistance, shoreMap, span, villageShapes } from './bohinj.js';
 import { alpineTrees, bridgeShapes, vaultContact } from './dolomites.js';
+import { rockContact, rockShapes } from './rocks.js';
 import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
 import { trunkThickness, coniferBase, coniferWidth } from '../world/species.js';
@@ -65,6 +66,9 @@ function dressTree(tree, rand, crownW) {
   return tree;
 }
 
+/** What trees and bushes keep clear of: the site's buildings, and Bohinj's church. */
+const standing = () => [...(LOCATION.data.buildings ?? []), ...(LOCATION.layout.bohinj ? churchShapes().map((b) => ({ ...b, h: b.ridge })) : [])];
+
 /** Trees at a real site: the LIDAR ones, then made-up woods far beyond. */
 function realTrees() {
   const d = LOCATION.data;
@@ -100,7 +104,7 @@ function realTrees() {
     // Cull after dressing so the remaining trees keep their seeded appearance.
     if (!d.ski || !clearForFlight(x, z)) trees.push(t);
   }
-  const stand = besideBuildings(trees.splice(0), d.buildings ?? []);
+  const stand = besideBuildings(trees.splice(0), standing());
   for (const t of stand) t.y = heightAt(t.x, t.z);
   trees.push(...stand);
   // Woods and hedgerow trees beyond the laser scan, found in the satellite
@@ -233,7 +237,7 @@ function makeBushes() {
       if (clear.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + w)) continue;
       add(x, z, h, w);
     }
-    out.splice(0, out.length, ...besideBuildings(outOfWater(out), LOCATION.data.buildings ?? []));
+    out.splice(0, out.length, ...besideBuildings(outOfWater(out), standing()));
     // Belts of tall bushes from the site layout: two staggered rows, 2.5 m apart.
     for (const b of LOCATION.layout.bushBelts ?? []) {
       const [ax, az] = b.from;
@@ -527,6 +531,9 @@ export class Obstacles {
       return { ...f, path };
     });
 
+    // The river's boulders.
+    this.shapes.push(...rockShapes());
+
     // Bounding sphere per shape, for a quick whole-aircraft check first.
     for (const s of this.shapes) s.bound = boundOf(s);
     // Spatial hash over each shape's horizontal footprint.
@@ -611,6 +618,8 @@ export class Obstacles {
         if (d >= s.r) return null;
         return d ? { depth: s.r-d, nx: u/d, ny: v/d, nz: w/d } : { depth: s.r, nx: 0, ny: 1, nz: 0 };
       }
+      case 'rock':
+        return rockContact(s, x, y, z);
       case 'cylinder': {
         if (y < s.y0 || y > s.y1) return null;
         const dx = x - s.x;
@@ -725,6 +734,8 @@ function boundOf(s) {
       return { x: (s.a.x+s.b.x)/2, y: (s.a.y+s.b.y)/2, z: (s.a.z+s.b.z)/2, r: s.a.distanceTo(s.b)/2+s.r };
     case 'cylinder':
       return { x: s.x, y: (s.y0 + s.y1) / 2, z: s.z, r: Math.hypot(s.r, (s.y1 - s.y0) / 2) };
+    case 'rock':
+      return { x: s.x, y: s.y, z: s.z, r: s.r };
     case 'cone':
       return { x: s.x, y: s.y0 + s.h / 2, z: s.z, r: Math.hypot(s.r, s.h / 2) };
     case 'crown':
@@ -749,6 +760,7 @@ function footprint(s) {
       return [Math.min(s.a.x,s.b.x)-s.r, Math.min(s.a.z,s.b.z)-s.r, Math.max(s.a.x,s.b.x)+s.r, Math.max(s.a.z,s.b.z)+s.r];
     case 'cylinder':
     case 'cone':
+    case 'rock':
       return [s.x - s.r, s.z - s.r, s.x + s.r, s.z + s.r];
     case 'crown':
       return [s.cx - s.sx, s.cz - s.sx, s.cx + s.sx, s.cz + s.sx];
