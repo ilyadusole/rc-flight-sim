@@ -101,6 +101,7 @@ function treeMaterial(atlas, uniforms) {
         trunk = position.z;
         if (trunk > .5) {
           p += right*position.x*aBark.w;
+          p.xz -= to*.6; // (behind its crown: in the same plane they'd flicker)
           p.y = mix(aSize.w,aAt.y,position.y);
         } else {
           p += right*position.x*aSize.x;
