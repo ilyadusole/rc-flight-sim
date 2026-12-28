@@ -229,7 +229,7 @@ export function groundTint(x, z, h, out) {
 // 24-bit depth buffer's steps. (Not the deep: that's clear of it already, and
 // its depth is drawn beforehand, world.js hillDepth.)
 const SINK = 1e-5;
-const underWater = () => /* glsl */ `
+const underWater = () => (!LOCATION.layout.bohinj ? '' : /* glsl */ `
 #ifdef SHORE_MAP
   if (vGroundWorld.x < ${SHORE_FROM.toFixed(1)}) {
     float under = ${LAKE.level.toFixed(3)} - vGroundWorld.y;
@@ -237,7 +237,7 @@ const underWater = () => /* glsl */ `
     float sink = min(${SINK.toFixed(7)} * gl_Position.w, 0.5 * max(0.0, gl_Position.w - gl_Position.z));
     gl_Position.z += sink * smoothstep(0.02, 0.09, under) * (1.0 - smoothstep(4.0, 7.0, under));
   }
-#endif`;
+#endif`);
 
 /**
  * Add the ground detail to the terrain's MeshStandardMaterial.

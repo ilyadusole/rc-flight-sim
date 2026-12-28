@@ -141,6 +141,9 @@ export const waterUniforms = {
  */
 export const WATER_CELL = 48; // m
 
+/** Lake Bohinj's own colour (and so the river's that runs out of it: river.js). */
+export const BOHINJ_WATER = [0.008, 0.118, 0.105];
+
 export function makeLake(groundTexture) {
   if (!LAKE) return null;
   const half = lakeExtent();
@@ -151,7 +154,7 @@ export function makeLake(groundTexture) {
   const [wide, deep] = LAKE.bohinj ? [LAKE.rx * 2, LAKE.rz * 2] : [half * 2, half * 2];
   const waterGeo = new PlaneGeometry(wide, deep, Math.ceil(wide / WATER_CELL), Math.ceil(deep / WATER_CELL));
   waterGeo.rotateX(-Math.PI / 2);
-  const mat = new MeshLambertMaterial({ color: LAKE.bohinj ? new Color(.008,.118,.105) : LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
+  const mat = new MeshLambertMaterial({ color: LAKE.bohinj ? new Color(...BOHINJ_WATER) : LAKE.alpine ? new Color(.012, .178, .19) : new Color(0.035, 0.06, 0.05), transparent: true, depthWrite: false });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
     if (LAKE.bohinj) {
@@ -183,8 +186,15 @@ export function makeLake(groundTexture) {
         {
           vec2 xz = vWaterWorld.xz;
           // Cut to the lake (the banks hide the water past the edge).
-          if (lakeQ(xz) > 1.12${LAKE.bohinj ? ` || dot(xz - vec2(${OUTLET.x.toFixed(3)}, ${OUTLET.z.toFixed(3)}), vec2(${OUTLET.dx.toFixed(5)}, ${OUTLET.dz.toFixed(5)})) > 0.0` : ''}) discard; // (Bohinj: the river takes over at the bridge)
+          if (lakeQ(xz) > 1.12${LAKE.bohinj ? ` || dot(xz - vec2(${OUTLET.x.toFixed(3)}, ${OUTLET.z.toFixed(3)}), vec2(${OUTLET.dx.toFixed(5)}, ${OUTLET.dz.toFixed(5)})) > 0.1` : ''}) discard; // (Bohinj: the river takes over at the bridge, overlapping a little: no hairline between)
           float depth = max(0.0, LAKE_LEVEL - lakeCarve(xz)); // to the bed (m)
+          ${LAKE.bohinj ? `// Towards the bridge it deepens from the bank as the river does, and
+          // hides its bed as well as that: there's no line where they meet.
+          float outlet = smoothstep(-30.0, -3.0, xz.x) * step(abs(xz.y), 40.0);
+          #ifdef SHORE_MAP
+          float off = -shoreDistance(xz);
+          if (off > 0.0) depth = mix(depth, 0.05 + 1.9 * (1.0 - exp(-off / 4.5)), outlet);
+          #endif` : 'const float outlet = 0.0;'}
           vec3 toEye = cameraPosition - vWaterWorld;
           float dist = length(toEye);
           vec3 v = toEye / dist;
@@ -223,13 +233,13 @@ export function makeLake(groundTexture) {
           }
           body *= .65 + .35 * smoothstep(2., 7., abs(spanZ));` : ''}
 
-          float murk = 1.0 - exp(-depth * 2.2);
+          float murk = 1.0 - exp(-depth * mix(2.2, 2.6, outlet));
           // The sun's glint.
           float glint = pow(max(dot(r, uSunDir), 0.0), 600.0) * 60.0 + pow(max(dot(r, uSunDir), 0.0), 60.0) * 0.6;
           // Blended over the bed already drawn: what's reflected, plus what
           // comes up through the water (its own colour where it's deep, the
           // bed's where it's shallow: that part is the bed showing through).
-          murk *= 0.95;
+          murk *= mix(0.95, 1.0, outlet);
           float a = 1.0 - (1.0 - fres) * (1.0 - murk);
           // (A soft edge where it meets the bank.)
           a *= smoothstep(0.0, 0.04, depth);
@@ -244,6 +254,7 @@ export function makeLake(groundTexture) {
   const water = new Mesh(waterGeo, mat);
   water.position.set(LAKE.x, LAKE.level, LAKE.z);
   water.renderOrder = LAYER.water;
+  water.receiveShadow = LAKE.bohinj; // (as the river it runs into does)
   water.userData.kind = 'water';
   return { bed, water };
 }
