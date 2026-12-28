@@ -17,7 +17,7 @@ import { STEP, shoreMap } from '../sim/bohinj.js';
 import { OUTLET } from '../sim/routes.js';
 import { addTurfRelief } from './relief.js';
 import { heightAt, TERRAIN_SIZE } from '../sim/terrain.js';
-import { addGroundDetail } from './ground.js';
+import { addGroundDetail, groundTint } from './ground.js';
 import { addCloudShadows, WATER_SHADE_GLSL } from './clouds.js';
 import { addSnowCover } from './snow.js';
 import { LAYER } from './layers.js';
@@ -261,10 +261,10 @@ function makeBed(half, groundTexture) {
   bedGeo.translate(LAKE.x, 0, LAKE.z);
   const p = bedGeo.attributes.position;
   const colors = new Float32Array(p.count * 3);
+  const tint = new Color();
   for (let i = 0; i < p.count; i++) {
     p.setY(i, heightAt(p.getX(i), p.getZ(i)));
-    // (Vertex colours as light as the terrain's round here.)
-    colors.set([0.9, 0.97, 0.8], i * 3);
+    groundTint(p.getX(i), p.getZ(i), p.getY(i), tint).toArray(colors, i * 3);
     if (LAKE.alpine) bedGeo.attributes.uv.setXY(i, .5 + p.getX(i) / TERRAIN_SIZE, .5 - p.getZ(i) / TERRAIN_SIZE);
   }
   bedGeo.setAttribute('color', new Float32BufferAttribute(colors, 3));

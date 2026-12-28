@@ -13,14 +13,15 @@
 // it, unless the site has a coarser map of the country round about too
 // (`farGround`: mountains).
 import { riverGround } from './river.js';
-import { CanvasTexture, SRGBColorSpace, Vector2, Vector3, RepeatWrapping, NoColorSpace } from 'three';
+import { CanvasTexture, Color, SRGBColorSpace, Vector2, Vector3, RepeatWrapping, NoColorSpace } from 'three';
 import { contactUniforms, CONTACT_GLSL } from './contacts.js';
 import { floorUniforms, METRES } from './canopy.js';
 import { WASH_GLSL, washUniforms } from './grassWash.js';
 import { RUNWAY } from '../sim/terrain.js';
 import { LOCATION, clubAngle } from '../sim/location.js';
 import { LAKE_GLSL } from '../sim/lake.js';
-import { alpineGround } from './alpine.js';
+import { OUTLET } from '../sim/routes.js';
+import { ALPINE_GLSL, alpineGround } from './alpine.js';
 import { SCAN, SCAN_GLSL, scanUniform } from './scans.js';
 
 const FIELD = { x: 0, z: -40, r: 260 };
@@ -202,6 +203,19 @@ function vec2s(pts) {
   return pts.map(([x, z]) => `vec2(${x.toFixed(1)}, ${z.toFixed(1)})`);
 }
 
+const TINTS = ['#f2ffd8', '#c4d79c', '#e8e2c0'].map((c) => new Color(c));
+/**
+ * The ground's vertex colour at (x, z), `h` m high (they multiply the grass
+ * texture, so they're light): the same on every mesh that is part of it.
+ */
+export function groundTint(x, z, h, out) {
+  const n = Math.sin(x * 0.011) * Math.cos(z * 0.013) * 0.5 + 0.5;
+  out.copy(TINTS[0]).lerp(TINTS[1], n * 0.8);
+  // (Hills paler, except where a site's map has the real colours.)
+  if (h > 40 && !LOCATION.data?.farGround) out.lerp(TINTS[2], Math.min(1, (h - 40) / 120));
+  return out;
+}
+
 /**
  * Add the ground detail to the terrain's MeshStandardMaterial.
  * @param {{ lakeBed?: boolean, riverBed?: boolean }} [opts]  the lake's or the
@@ -247,7 +261,7 @@ export function addGroundDetail(material, opts = {}) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGroundWorld;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGroundWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${GLSL}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
+      .replace('#include <common>', `#include <common>\n${GLSL}\n${alpine ? ALPINE_GLSL : ''}\n${WASH_GLSL}\n${polyGlsl()}\nuniform sampler2D contactMap; uniform sampler2D canopyMap; uniform vec2 canopyOrigin; uniform float leafCover; uniform float litter;\nfloat floorShade = 0.0; // skylight kept off by the crowns above\nuniform vec3 uGrassTint;\nuniform float uGrassDry;\nuniform float uGrassLen;\n${alpine ? SCAN_GLSL : ''}\n${scanned ? `#define BLADES(uv) texture(scans, vec3((uv) * 0.6, ${SCAN.sward}.0))` : 'uniform sampler2D grassFine;\n#define BLADES(uv) texture2D(grassFine, uv)'}\nuniform float grassFineMean;\n${LAKE_GLSL}${river?.glsl ?? ''}\n#ifdef REAL_GROUND\nuniform sampler2D groundMap; uniform vec2 groundOrigin; uniform float groundSize;\n#endif\n#ifdef FAR_GROUND\nuniform sampler2D farMap; uniform vec2 farOrigin; uniform float farSize;\n#endif`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec2 p = vGroundWorld.xz;
 #if defined(HAS_LAKE) && !defined(GRID_LAKE)
@@ -436,8 +450,10 @@ ${mownGlsl()}
           vec3 mud = vec3(0.3, 0.25, 0.17) * (0.8 + 0.4 * gNoise(p * 1.3));
           vec3 silt = vec3(0.32, 0.29, 0.2) * (0.85 + 0.3 * gNoise(p / 2.0));
           g = mix(g, g * vec3(0.82, 0.95, 0.75), 1.0 - smoothstep(1.05, 1.3, q));
-          g = mix(g, mud, 1.0 - smoothstep(0.03, 0.18 + 0.1 * gNoise(p / 3.0), wy));
-          g = mix(g, silt, 1.0 - smoothstep(-0.25, -0.02, wy));
+          // (Down a river out of it the ground is lower than the lake: not there.)
+          float byLake = ${OUTLET ? '1.0 - smoothstep(12.0, 60.0, p.x)' : '1.0'};
+          g = mix(g, mud, byLake * (1.0 - smoothstep(0.03, 0.18 + 0.1 * gNoise(p / 3.0), wy)));
+          g = mix(g, silt, byLake * (1.0 - smoothstep(-0.25, -0.02, wy)));
         }
 #endif
         ${river?.bankColour ?? ''}
@@ -472,7 +488,8 @@ ${mownGlsl()}
         g = mix(g, limestone, exposed);
         ` : ''}
         ${LOCATION.layout.bohinj && alpine ? `
-        float beach = 1.-smoothstep(-4.7,-1.35,vGroundWorld.y + gNoise(p)*.55);
+        // (Round the lake only: down the river the ground itself is lower than that.)
+        float beach = (1.-smoothstep(-4.7,-1.35,vGroundWorld.y + gNoise(p)*.55)) * (1.-smoothstep(12.,60.,p.x));
         vec2 bankUv = (p + vec2(.53,.71)*vGroundWorld.y)/1.65;
         vec3 chips = texture(scans,vec3(bankUv, ${SCAN.pebbles}.0)).rgb;
         g = mix(g, vec3(.66,.64,.54)*chips,beach);

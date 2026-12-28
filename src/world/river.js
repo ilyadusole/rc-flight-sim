@@ -11,8 +11,9 @@ import { BufferGeometry, ShapeUtils, Vector2, Color, DataTexture, DataUtils, Flo
 import { BANK, OUTLET, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
 import { heightAt } from '../sim/terrain.js';
 import { LOCATION } from '../sim/location.js';
-import { addGroundDetail } from './ground.js';
+import { addGroundDetail, groundTint } from './ground.js';
 import { addCloudShadows, WATER_SHADE_GLSL } from './clouds.js';
+import { addTurfRelief } from './relief.js';
 import { addSnowCover } from './snow.js';
 import { FLOAT_GLSL } from '../view/floatRipples.js';
 import { waterUniforms } from './water.js';
@@ -37,7 +38,7 @@ function stations(step, keep) {
     const dx = lerp(b.x - p.x, q.x - a.x, t);
     const dz = lerp(b.z - p.z, q.z - a.z, t);
     const l = Math.hypot(dx, dz);
-    const o = { s, x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), left: lerp(a.left, b.left, t), right: lerp(a.right, b.right, t), level: lerp(a.level, b.level, t), dx: dx / l, dz: dz / l };
+    const o = { s, x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), left: lerp(a.left, b.left, t), right: lerp(a.right, b.right, t), level: lerp(a.level, b.level, t), rapid: lerp(a.rapid, b.rapid, t), v: lerp(a.v, b.v, t), phase: lerp(a.phase, b.phase, t), dx: dx / l, dz: dz / l };
     o.keep = keep(o);
     out.push(o);
   }
@@ -69,14 +70,16 @@ function bed(texture) {
   const pos = [];
   const uv = [];
   const col = [];
+  const tint = new Color();
   const out = [-9.3, -7.5, -6, -4.6, -3.3, -2.2, -1.2, -0.5, 0, 0.5, 1.3, 2.6, 4.6, 8];
   const index = strip(
     stations(4, (o) => Math.max(Math.abs(o.x), Math.abs(o.z)) < RIVER_REACH + 6),
     (o) => [...out.map((d) => o.left - d), ...out.slice().reverse().map((d) => d - o.right)],
     (o, u, x, z) => {
-      pos.push(x, heightAt(x, z), z);
+      const h = heightAt(x, z);
+      pos.push(x, h, z);
       uv.push(x / 6, -z / 6);
-      col.push(0.9, 0.97, 0.8);
+      groundTint(x, z, h, tint).toArray(col, col.length);
     },
   );
   const g = new BufferGeometry();
@@ -87,7 +90,10 @@ function bed(texture) {
   g.computeVertexNormals();
   const map = texture.clone();
   map.repeat.set(1, 1);
-  const mat = addSnowCover(addCloudShadows(addGroundDetail(new MeshLambertMaterial({ map, vertexColors: true }), { riverBed: true })));
+  // (The same meadow and forest floor as the ground it meets.)
+  const alpine = !!LOCATION.layout.alpine;
+  const ground = addGroundDetail(new MeshLambertMaterial({ map, vertexColors: true }), { riverBed: true, alpine });
+  const mat = addSnowCover(addCloudShadows(alpine ? addTurfRelief(ground) : ground));
   const mesh = new Mesh(g, mat);
   mesh.receiveShadow = true;
   mesh.userData.kind = 'terrain';
@@ -146,6 +152,18 @@ function boulders() {
       o.updateMatrix();
       const tone = 0.2 + 0.2 * rnd();
       batch.push([o.matrix.clone(), c.setRGB(tone, tone * (0.95 + 0.03 * rnd()), tone * (0.84 + 0.1 * rnd())).clone()]);
+    }
+    // And right across a rapid, standing out of the water.
+    if (q.rapid && rnd() < 0.55 * q.rapid) {
+      const size = 0.45 + 0.75 * rnd() ** 2;
+      const u = -q.right + (q.left + q.right) * rnd();
+      const [x, z] = [q.x + q.dz * u, q.z - q.dx * u];
+      o.position.set(x, Math.max(heightAt(x, z), q.level - 0.35 * size) + size * 0.1, z);
+      o.rotation.set(rnd() * 6.3, rnd() * 6.3, rnd() * 6.3);
+      o.scale.set(size * (0.8 + 0.6 * rnd()), size * (0.6 + 0.3 * rnd()), size * (0.8 + 0.5 * rnd()));
+      o.updateMatrix();
+      const tone = 0.24 + 0.2 * rnd();
+      batch.push([o.matrix.clone(), c.setRGB(tone, tone * 0.97, tone * 0.9).clone()]);
     }
   }
   finish();
@@ -207,12 +225,30 @@ export function makeLakes() {
 }
 
 function water() {
+  const root = new Group();
+  const mat = waterMaterial(false);
+  // Near the field every metre or so, to stand up in waves; coarse beyond.
+  const FINE = 1.2;
+  const list = stations(FINE, () => true).filter((o, i) => !o.keep || i % 6 === 0 || Math.max(Math.abs(o.x), Math.abs(o.z)) < RIVER_REACH);
+  // (In stretches, so those out of sight aren't drawn.)
+  let from = 0;
+  for (let i = 1; i <= list.length; i++) {
+    if (i < list.length && list[i].keep && list[i].s - list[from].s < 200) continue;
+    if (i - from > 1) root.add(stretch(list.slice(from, Math.min(list.length, i + 1)), mat));
+    from = list[i]?.keep === false ? i + 1 : i;
+    if (from > i) i = from;
+  }
+  return root;
+}
+
+function stretch(list, mat) {
   const pos = [];
   const st = [];
   const flow = [];
-  const f = [0, 0.12, 0.3, 0.5, 0.7, 0.88, 1];
+  const run = [];
+  const f = [0, 0.07, 0.15, 0.24, 0.33, 0.42, 0.5, 0.58, 0.67, 0.76, 0.85, 0.93, 1];
   const index = strip(
-    stations(8, () => true),
+    list,
     (o) => f.map((t) => o.left + 0.6 - t * (o.left + o.right + 1.2)),
     (o, u, x, z) => {
       const c = carved(x, z);
@@ -220,21 +256,37 @@ function water() {
       // found the water.)
       pos.push(x, c >= 1 ? o.level : Math.max(o.level, heightAt(x, z) + 0.7 * (1 - c)), z);
       st.push(o.s, u, u > 0 ? o.left : o.right, c);
-      flow.push(o.dx, o.dz);
+      flow.push(o.dx, o.dz, o.rapid);
+      run.push(o.v, o.phase);
     },
   );
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   g.setAttribute('riverSt', new Float32BufferAttribute(st, 4));
-  g.setAttribute('riverFlow', new Float32BufferAttribute(flow, 2));
+  g.setAttribute('riverFlow', new Float32BufferAttribute(flow, 3));
+  g.setAttribute('riverRun', new Float32BufferAttribute(run, 2));
   g.setIndex(index);
-  const mesh = new Mesh(g, waterMaterial(false));
+  const mesh = new Mesh(g, mat);
   mesh.renderOrder = LAYER.water;
   mesh.receiveShadow = true;
   mesh.userData.kind = 'water';
   return mesh;
 }
+
+// The river's standing waves (standingWave in src/sim/routes.js): (height m,
+// slope downstream, slope to the left) `s` m along, `u` m left of the middle,
+// `inside` m from the bank; run: (speed, phase).
+const STANDING_GLSL = /* glsl */ `
+vec3 standing(float s, float u, float inside, vec2 run) {
+  float len = clamp(6.28318 * run.x * run.x / 9.81, 2.4, 9.0);
+  float size = 0.03 * len * smoothstep(1.9, 3.6, run.x) * (0.6 + 0.4 * sin(s * 0.071 + 1.3 * sin(s * 0.023))) * smoothstep(0.4, 4.0, inside);
+  float p = run.y + 0.035 * u * u + 0.8 * sin(u * 0.8 + s * 0.13);
+  float rise = cos(p) + 0.44 * cos(2.0 * p + 1.57);
+  float bow = 0.8 * cos(u * 0.8 + s * 0.13);
+  return size * vec3(sin(p) + 0.22 * sin(2.0 * p + 1.57), rise * (6.28318 / len + 0.13 * bow), rise * (0.07 * u + 0.8 * bow));
+}
+`;
 
 /** Running water (the river), or `still` (lakes and ponds: dark, ruffled only by the wind). */
 function waterMaterial(still) {
@@ -246,19 +298,26 @@ function waterMaterial(still) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\n#ifdef STILL\nattribute float rim;\n#else\nattribute vec4 riverSt; attribute vec2 riverFlow;\n#endif\nvarying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;')
+      .replace('#include <common>', '#include <common>\n#ifdef STILL\nattribute float rim;\n#else\nattribute vec4 riverSt; attribute vec3 riverFlow; attribute vec2 riverRun; varying float vRapid; varying vec2 vRun;\nuniform float uWaterTime;\n' + STANDING_GLSL + '\n#endif\nvarying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRiverWorld = position;
         #ifdef STILL
         vSt = vec4(position.x, position.z, rim, 1.0); vFlow = vec2(1.0, 0.0);
         #else
-        vSt = riverSt; vFlow = riverFlow;
+        vSt = riverSt; vFlow = riverFlow.xy; vRapid = riverFlow.z; vRun = riverRun;
+        transformed.y += riverSt.w * standing(riverSt.x, riverSt.y, riverSt.z - abs(riverSt.y), riverRun).x;
+        vRiverWorld = transformed;
         #endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', /* glsl */ `#include <common>
         varying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;
+        #ifndef STILL
+        varying float vRapid;
+        varying vec2 vRun;
+        #endif
         ${FLOAT_GLSL}
         uniform float uWaterTime;
+        ${still ? '' : STANDING_GLSL}
         uniform vec2 uWaterWind;
         uniform vec3 uSkyHorizon, uSkyZenith, uSunDir, uSunGlint, uTreeLine;
         float rvHash(vec2 p) {
@@ -309,12 +368,20 @@ function waterMaterial(still) {
           vec2 fw = fwidth(vRiverWorld.xz);
           float pf = max(fw.x, fw.y);
           // The current (m/s): slack by the banks.
-          float speed = 2.1 * (0.22 + 0.78 * smoothstep(-0.5, 8.0, inside));
           #ifdef STILL
-          inside = 8.0; depth = 2.0; speed = 0.25;
+          float speed = 0.25;
+          #else
+          float fast = smoothstep(1.5, 3.4, vRun.x);
+          float speed = vRun.x * (0.22 + 0.78 * smoothstep(-0.5, 8.0, inside));
+          #endif
+          #ifdef STILL
+          inside = 8.0; depth = 2.0;
           #endif
           // Livelier over shallow stretches, smooth between.
           float riffle = smoothstep(0.35, 0.75, rvFlow(vec2(vSt.x / 46.0, vSt.y / 24.0)).x);
+          #ifndef STILL
+          riffle = max(riffle * (0.45 + 0.55 * fast), max(vRapid, fast * 0.8));
+          #endif
           const float LIFE = 5.0;
           float t = uWaterTime / LIFE;
           vec3 wave = vec3(0.0);
@@ -346,12 +413,21 @@ function waterMaterial(still) {
           // Boils: smooth slicks welling up among the ripples, carried along.
           float boil = rvFlow(vec2(vSt.x - uWaterTime * 1.5, vSt.y * 1.3) / 6.5 + wave.yz * 0.6).x;
           float rough = (0.8 + 0.9 * riffle) * mix(0.45, 1.25, smoothstep(0.32, 0.62, boil));
+          #ifndef STILL
+          rough *= 0.75 + 0.65 * fast;
+          #endif
           #ifdef STILL
           // (Gusts ruffle patches of it; between them it's glassy.)
           rough = (0.06 + 0.5 * min(length(uWaterWind) / 9.0, 1.0)) * (0.35 + 0.9 * riffle);
           riffle = 0.0;
           #endif
           vec2 sl = wave.yz * rough;
+          #ifndef STILL
+          // The standing waves, and their crests breaking back upstream.
+          vec3 stand = vSt.w * standing(vSt.x, vSt.y, inside, vRun);
+          sl += stand.yz;
+          float breaking = fast * smoothstep(-0.02, 0.13, stand.x + 0.3 * stand.y);
+          #endif
           // Wind on top of it, a little.
           sl += (rvNoise((vRiverWorld.xz - uWaterWind * uWaterTime * 0.12) / 0.33).yz * 0.05) * min(length(uWaterWind) / 8.0, 1.0) * (1.0 - smoothstep(0.05, 0.2, pf));
           vec2 slope = vFlow * sl.x + vec2(vFlow.y, -vFlow.x) * sl.y;
@@ -380,8 +456,18 @@ function waterMaterial(still) {
           float spec = max(dot(r, uSunDir), 0.0);
           float glint = pow(spec, 380.0) * 26.0 + pow(spec, 50.0) * 0.45;
           // Foam: torn streaks where it runs fast and shallow, a line along the bank.
-          float foam = streak * (0.25 + 0.75 * riffle) * smoothstep(0.5, 3.0, inside) * 0.7;
+          float foam = streak * (0.25 + 0.75 * riffle 
+            #ifndef STILL
+            + 0.5 * fast
+            #endif
+            ) * smoothstep(0.5, 3.0, inside) * 0.7;
           foam = max(foam, 0.5 * smoothstep(0.42, 0.62, rvFlow(vec2(vSt.x - uWaterTime * 0.5, vSt.y) / vec2(1.6, 0.5)).x) * (1.0 - smoothstep(0.1, 0.8, abs(inside - 0.35))) * vSt.w);
+          #ifndef STILL
+          // Rapids: broken white water, standing where the boulders are.
+          float tumble = rvFlow(vRiverWorld.xz / vec2(3.4, 3.1) + 13.0).x * 0.6 + rvFlow(vec2(vSt.x - uWaterTime * 0.8 * max(vRun.x, 1.0), vSt.y) / vec2(2.2, 0.9)).x * 0.5;
+          foam = max(foam, breaking * smoothstep(0.38, 0.6, tumble) * 0.95);
+          foam = max(foam, vRapid * smoothstep(0.52, 0.76, tumble) * smoothstep(0.2, 1.5, inside) * 0.85);
+          #endif
           foam *= 1.0 - 0.7 * smoothstep(0.1, 0.8, pf);
           // Close to, it's a lace of bubbles, not a sheet.
           foam *= mix(smoothstep(0.62, 0.8, lace + 0.24 * foam) * 1.1, 1.0, smoothstep(0.015, 0.06, pf));
@@ -458,7 +544,8 @@ export function riverGround(isBed) {
         // Rough grass and willow scrub down the bank, shingle along
         // the water and silt under it.
         float nA = gNoise(p / 0.9), nB = gNoise(p / 3.4 + 8.0), nC = gNoise(p / 0.32 + 2.0);
-        vec3 scrub = g * 0.55 + vec3(0.085, 0.115, 0.035) * (0.6 + 0.8 * nB);
+        ${LOCATION.layout.alpine ? `// (Under the trees: the forest floor, mossier towards the water.)
+        vec3 scrub = mix(g, vec3(0.046, 0.068, 0.02) * (0.6 + 0.8 * nB), 0.55);` : 'vec3 scrub = g * 0.55 + vec3(0.085, 0.115, 0.035) * (0.6 + 0.8 * nB);'}
         g = mix(g, scrub * (0.7 + 0.5 * nA), 1.0 - smoothstep(4.0, ${(BANK - 0.5).toFixed(1)}, riverOut + 2.0 * (nB - 0.5)));
         // Shingle, sand and earth between the boulders (see boulders()).
         float nD = gNoise(p / 0.11), nE = gNoise(p / 0.045 + 3.0);

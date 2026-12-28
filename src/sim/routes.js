@@ -11,6 +11,7 @@ import { LOCATION } from './location.js';
 export const BANK = 9; // m from the water's edge to where the ground is as it was
 const EDGE = 0.05; // m: the bed at the water's edge, below the water
 const CELL = 64;
+const TAU = 2 * Math.PI;
 
 const data = LOCATION.data;
 export const RIVER = data?.river ? [...withDistance(data.river.path), ...(data.river.side ? withDistance(data.river.side, data.river.path.length * 20) : [])] : null;
@@ -18,15 +19,67 @@ export const RIVER_REACH = data?.river ? data.size / 2 - 10 : 0; // m: carved wi
 const FADE = 60; // m over which the carving ends
 
 /**
- * Stations [x, z, left, right, level] with the distance along added. The
+ * Stations [x, z, left, right, level, rapid (0-1, if baked)] with the distance along added. The
  * first is marked `start`: a river that joins another (`river.side`) follows
  * on in the same list, its distances after all of the first one's.
  */
 function withDistance(path, s = 0) {
-  return path.map(([x, z, left, right, level], i) => {
+  return path.map(([x, z, left, right, level, rapid = 0], i) => {
     if (i) s += Math.hypot(x - path[i - 1][0], z - path[i - 1][1]);
-    return { x, z, left, right, level, s, start: i === 0 };
+    return { x, z, left, right, level, rapid, s, start: i === 0 };
   });
+}
+
+const step = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+// How fast it runs at each station (`v`, m/s, on top in the middle): Manning's
+// formula for a wide stony channel, from how much water comes down it, how
+// wide it is there and how steeply it falls. And the standing waves it throws
+// up where it's fast: they hold still against the current, so their length is
+// the one a wave going that fast has; `phase` counts them along (radians).
+if (RIVER) {
+  const flows = LOCATION.layout.discharge ?? [80];
+  for (let from = 0, k = 0; from < RIVER.length; k++) {
+    let to = from + 1;
+    while (to < RIVER.length && !RIVER[to].start) to++;
+    const reach = RIVER.slice(from, to);
+    let [a, b] = [0, 0];
+    const raw = reach.map((q) => {
+      while (reach[a].s < q.s - 25) a++;
+      while (b < reach.length - 1 && reach[b].s < q.s + 25) b++;
+      const fall = Math.max(4e-4, (reach[a].level - reach[b].level) / Math.max(1, reach[b].s - reach[a].s));
+      return 1.35 * (Math.sqrt(fall) / 0.035) ** 0.6 * ((flows[k] ?? flows[0]) / (q.left + q.right)) ** 0.4;
+    });
+    let phase = 0;
+    reach.forEach((q, i) => {
+      // (It doesn't change speed all at once; and it starts slowly out of a lake.)
+      let [sum, n] = [0, 0];
+      for (let j = i; j >= 0 && reach[j].s > q.s - 15; j--) { sum += raw[j]; n++; }
+      for (let j = i + 1; j < reach.length && reach[j].s < q.s + 10; j++) { sum += raw[j]; n++; }
+      q.v = Math.min(4.3, sum / n);
+      if (k === 0 && LOCATION.layout.lake) q.v *= 0.55 + 0.45 * step((q.s - reach[0].s) / 90);
+      if (i) phase += (q.s - reach[i - 1].s) * (TAU / waveLength((q.v + reach[i - 1].v) / 2));
+      q.phase = phase;
+    });
+    from = to;
+  }
+}
+
+/** A standing wave's length (m) in water running at `v` m/s. */
+export function waveLength(v) {
+  return Math.min(9, Math.max(2.4, (TAU * v * v) / 9.81));
+}
+
+/**
+ * How high the river's surface stands above its level (m), `u` m left of its
+ * middle and `inside` m in from the bank, where it has come `s` m: the
+ * standing waves, in trains, bowed upstream in the middle. (standing() in
+ * src/world/river.js draws the same.)
+ */
+export function standingWave(s, u, inside, v, phase) {
+  const size = 0.03 * waveLength(v) * step((v - 1.9) / 1.7) * (0.6 + 0.4 * Math.sin(s * 0.071 + 1.3 * Math.sin(s * 0.023))) * step((inside - 0.4) / 3.6);
+  const p = phase + 0.035 * u * u + 0.8 * Math.sin(u * 0.8 + s * 0.13);
+  return size * (Math.sin(p) + 0.22 * Math.sin(2 * p + 1.57));
 }
 
 /** Line pieces found by where they are: `add(ax, az, bx, bz, reach, item)`, `at(x, z)`. */
@@ -76,10 +129,11 @@ export const inLake = (x, z) => !!OUTLET && (x - OUTLET.x) * OUTLET.dx + (z - OU
 /**
  * The river at (x, z), or null if it's not close: { d: m from the water's
  * edge (negative: in the water), level: its height, s: m downstream, dx, dz:
- * the way it flows }.
+ * the way it flows, v: how fast (m/s, in the middle), u: m left of the middle,
+ * phase: of its standing waves }.
  * (The same object each time. `upstream`: as if it began before its outlet.)
  */
-const found = { d: 0, level: 0, s: 0, dx: 1, dz: 0 };
+const found = { d: 0, level: 0, s: 0, dx: 1, dz: 0, v: 0, u: 0, phase: 0 };
 export function riverAt(x, z, upstream = false) {
   if (!upstream && inLake(x, z)) return null;
   const list = reaches?.at(x, z);
@@ -104,14 +158,15 @@ export function riverAt(x, z, upstream = false) {
     found.s = a.s + (b.s - a.s) * t;
     found.dx = dx / (b.s - a.s);
     found.dz = dz / (b.s - a.s);
+    found.v = a.v + (b.v - a.v) * t;
+    found.u = onLeft ? off : -off;
+    found.phase = a.phase + (b.phase - a.phase) * t;
   }
   return best < Infinity ? found : null;
 }
 
-const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-
 /** How much of the channel is carved here (1 near the field, 0 where it ends). */
-export const carved = (x, z) => smooth((RIVER_REACH - Math.max(Math.abs(x), Math.abs(z))) / FADE);
+export const carved = (x, z) => step((RIVER_REACH - Math.max(Math.abs(x), Math.abs(z))) / FADE);
 
 /** Depth of the water `inside` m in from its edge. */
 export const riverDepth = (inside) => EDGE + 1.9 * (1 - Math.exp(-Math.max(0, inside) / 4.5));
@@ -120,9 +175,9 @@ export const riverDepth = (inside) => EDGE + 1.9 * (1 - Math.exp(-Math.max(0, in
 export function channel(h, d, level) {
   if (d <= 0) return level - riverDepth(-d);
   if (d >= BANK) return h;
-  const y = level - EDGE + (Math.max(h, level + 0.3) - level + EDGE) * smooth(d / BANK) ** 0.75;
+  const y = level - EDGE + (Math.max(h, level + 0.3) - level + EDGE) * step(d / BANK) ** 0.75;
   // (Low ground by it: up to meet the bank's top, not a wall.)
-  return h < level + 0.3 ? y + (h - y) * smooth(d > BANK - 3 ? (d - BANK + 3) / 3 : 0) : y;
+  return h < level + 0.3 ? y + (h - y) * step(d > BANK - 3 ? (d - BANK + 3) / 3 : 0) : y;
 }
 
 /** The ground's height at (x, z), where it was `h` before the river. */

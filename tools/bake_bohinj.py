@@ -43,6 +43,7 @@ import bake_england as eng
 import bake_location as bl
 import bake_routes as br
 
+STATION = 5  # m between the river's stations
 HALF, CELL = 1600, 5  # m: scan heights, photo and trees out to here
 FAR, FAR_CELL = 15360, 64
 MAX_TREES = 15000
@@ -199,8 +200,13 @@ def wooded(r, img):
     """The picture with its woods as dark as they are in the shade between the trees (how the game tells them from meadow)."""
     red, green, blue = np.moveaxis(r, 2, 0)
     w = np.clip((.052 - red) / .016, 0, 1) * np.clip((.088 - green) / .02, 0, 1) * np.clip((green / np.maximum(blue, 1e-4) - 1.25) / .3, 0, 1)
-    w = ndimage.gaussian_filter(w, .7)[..., None]
-    shade = np.clip(green / .048, .55, 1.5)[..., None] ** .8
+    # Woods on steep, shaded slopes come out too bright and bluish (the
+    # satellite's own correction for the slope overdoes it): not meadow.
+    r1 = np.maximum(red, 1e-3)
+    steep = np.clip((green / r1 - 1.42) / .14, 0, 1) * np.clip((blue / r1 - .78) / .08, 0, 1) * np.clip((green / np.maximum(blue, 1e-4) - 1.25) / .2, 0, 1) * np.clip((.17 - green) / .04, 0, 1)
+    w = ndimage.gaussian_filter(np.maximum(w, steep), .7)[..., None]
+    shade = np.clip(green / .048, .55, 1.5)
+    shade = (shade + (np.minimum(shade, 1.12) - shade) * steep)[..., None] ** .8
     return img * (1 - w) + np.array([42., 43., 25.]) * shade * w
 
 
@@ -289,11 +295,12 @@ def main():
 
     # --- Rivers: down the middle of the channel the scan shows ---
     water = [p for t, p in W.values() if t.get('natural') == 'water' and t.get('water') == 'river' and len(p) > 3]
+    mapped = layer(2, lambda q, to: [q.polygon(to(p), fill=1) for p in water])
     lines = lambda *names: br.join([p for t, p in W.values() if t.get('waterway') in ('river', 'stream') and t.get('name') in names])
     rough = ndimage.gaussian_filter(ground, 1)
 
     def river(path, start, level0=None):
-        q = br.smooth(np.array(path, float), 8)
+        q = br.smooth(np.array(path, float), STATION)
         q = q[np.max(np.abs(q), 1) < HALF + 60]
         i = int(np.argmin(np.hypot(*(q - start).T))) if start is not None else 0
         q = q[i:]
@@ -311,21 +318,45 @@ def main():
                 l -= 1
             while r < len(t) - 1 and y[r + 1] < low + .45:
                 r += 1
-            out.append((x, z, t[r], -t[l], low))
+            # (Boulders in a rapid look like banks: there, as the map has it,
+            # or else out to where the ground is well above the water.)
+            i, j = np.int32((z - dx * t + SIZE / 2) * 2), np.int32((x + dz * t + SIZE / 2) * 2)
+            wet = mapped[np.clip(i, 0, len(mapped) - 1), np.clip(j, 0, len(mapped) - 1)]
+            c = len(t) // 2
+            if wet[c]:
+                a = b = c
+                while a > 0 and wet[a - 1]:
+                    a -= 1
+                while b < len(t) - 1 and wet[b + 1]:
+                    b += 1
+                if r - l < .8 * (b - a):
+                    l, r = a, b
+            elif r - l < 28:
+                while l > 0 and y[l - 1] < low + 1.1 and t[l] > -11:
+                    l -= 1
+                while r < len(t) - 1 and y[r + 1] < low + 1.1 and t[r] < 11:
+                    r += 1
+            bed = at(ground, x + dz * t[l:r + 1], z - dx * t[l:r + 1])[3:-3]
+            out.append((x, z, t[r], -t[l], low, bed.std() if len(bed) > 4 else 0))
         o = np.array(out)
-        mid = ndimage.gaussian_filter1d(ndimage.median_filter((o[:, 2] - o[:, 3]) / 2, 5, mode='nearest'), 1.5, mode='nearest')
-        half = np.clip(ndimage.gaussian_filter1d(ndimage.median_filter((o[:, 2] + o[:, 3]) / 2, 7, mode='nearest'), 2, mode='nearest'), 3, 17)
+        # Down the middle, more or less; each bank then as ragged as it is.
+        k = 8 / STATION
+        soft = lambda v, n, s: ndimage.gaussian_filter1d(ndimage.median_filter(v, n, mode='nearest'), s, mode='nearest')
+        mid = soft((o[:, 2] - o[:, 3]) / 2, 9, 3 * k)
+        rnd = np.random.default_rng(len(o))
+        half = [np.clip(soft(v, 7, 1.) + .55 * ndimage.gaussian_filter1d(rnd.standard_normal(len(o)), 1.2) * 2, 3, 19) for v in (o[:, 2] - mid, o[:, 3] + mid)]
         o[:, 0] += d[:, 1] * mid
         o[:, 1] -= d[:, 0] * mid
-        lev = ndimage.median_filter(o[:, 4], 9, mode='nearest')
+        rapid = np.clip((soft(o[:, 5], 3, 1.5) - .16) / .2, 0, 1)
+        lev = ndimage.median_filter(o[:, 4], 2 * int(4.5 * k) + 1, mode='nearest')
         if level0 is not None:
             lev[0] = level0
             lev = np.minimum(lev, level0)
         fall, rise = np.minimum.accumulate(lev), np.maximum.accumulate(lev[::-1])[::-1]
-        lev = np.minimum.accumulate(ndimage.gaussian_filter1d((fall + rise) / 2, 3, mode='nearest'))
+        lev = np.minimum.accumulate(ndimage.gaussian_filter1d((fall + rise) / 2, 3 * k, mode='nearest'))
         if level0 is not None:
-            lev += (level0 - lev[0]) * np.exp(-np.arange(len(lev)) / 6)
-        return np.c_[o[:, :2], half, half, lev]
+            lev += (level0 - lev[0]) * np.exp(-np.arange(len(lev)) / 6 / k)
+        return np.c_[o[:, :2], half[0], half[1], lev, rapid]
 
     main_line = max(lines('Jezernica', 'Sava Bohinjka'), key=len)
     side_line = max(lines('Mostnica'), key=len)
@@ -334,8 +365,9 @@ def main():
     side = river(side_line, None)
     # The tributary: as far as the main river's own water.
     # The lake runs on through the arches and a little way into the river.
-    o = path[:7]
-    way = np.gradient(path[:8, :2], axis=0)[:7]
+    first = round(56 / STATION)
+    o = path[:first]
+    way = np.gradient(path[:first + 1, :2], axis=0)[:first]
     way /= np.hypot(*way.T)[:, None]
     left = np.c_[o[:, 0] + way[:, 1] * o[:, 2], o[:, 1] - way[:, 0] * o[:, 2]]
     right = np.c_[o[:, 0] - way[:, 1] * o[:, 3], o[:, 1] + way[:, 0] * o[:, 3]]
@@ -347,10 +379,10 @@ def main():
     end = int(np.argmax(d < 1.5)) if (d < 1.5).any() else len(side) - 1
     side = side[:end + 1]
     join_level = path[np.argmin(np.hypot(*(path[:, :2] - side[-1, :2]).T)), 4]
-    side[:, 4] += (join_level - side[-1, 4]) * np.exp(-np.arange(len(side))[::-1] / 8)
+    side[:, 4] += (join_level - side[-1, 4]) * np.exp(-np.arange(len(side))[::-1] * STATION / 64)
     side[:, 4] = np.minimum.accumulate(side[:, 4])
     for n, q in (('main', path), ('side', side)):
-        print(n, len(q), 'stations', q[0].round(1), '->', q[-1].round(1), 'half widths', q[:, 2].min().round(1), q[:, 2].max().round(1))
+        print(n, len(q), 'stations', q[0].round(1), '->', q[-1].round(1), 'half widths', q[:, 2:4].min().round(1), q[:, 2:4].max().round(1), 'rapids', [tuple(int(v) for v in p[:2]) for p in q if p[5] > .5][::4])
     stations = lambda q: [[round(float(v), 2 if k == 4 else 1) for k, v in enumerate(r)] for r in q]
 
     # --- Roads, paths, parking ---
@@ -416,7 +448,14 @@ def main():
     # --- Trees ---
     pairs = lambda v: list(zip(v[::2], v[1::2]))
     on_roof = layer(1, lambda q, to: [q.polygon(to(b['pts']), fill=1) for b in raw])
-    wet = layer(1, lambda q, to: [q.polygon(to(shore), fill=1), *[q.line(to([a[:2], b[:2]]), fill=1, width=int(a[2] * 2 + 1)) for r in (path, side) for a, b in zip(r, r[1:])]])
+    def banks(r):
+        """Each piece of a river, bank to bank."""
+        d = np.gradient(r[:, :2], axis=0)
+        d /= np.hypot(*d.T)[:, None]
+        way = np.c_[d[:, 1], -d[:, 0]]
+        l, m = r[:, :2] + way * (r[:, 2:3] + .4), r[:, :2] - way * (r[:, 3:4] + .4)
+        return [np.array([l[i], l[i + 1], m[i + 1], m[i]]) for i in range(len(r) - 1)]
+    wet = layer(1, lambda q, to: [q.polygon(to(shore), fill=1), *[q.polygon(to(p), fill=1) for r in (path, side) for p in banks(np.asarray(r, float))]])
     drawn = layer(1, lambda q, to: [q.line(to(pairs(r['pts'])), fill=1, width=max(1, round(r['w'] + .6)), joint='curve') for r in roads])
     # (Where nothing's to grow, whatever the scan shows: the church and what follows.)
     cleared = layer(1, lambda q, to: [q.rectangle([*to([(-9, -90)])[0], *to([(42, -27)])[0]], fill=1)])
@@ -512,6 +551,19 @@ def main():
     ratio = [np.median(far_r[..., i][~cloud & (np.hypot(cx - 3400, cz + 7750) < 1900)]) / np.median(patch[..., i][~cloud & (np.hypot(cx - 3400, cz + 7750) < 1900)]) for i in range(3)]
     far_r = far_r * (1 - m) + patch * np.array(ratio) * m
     far_rgb = wooded(far_r, tone(far_r))
+    # The mountains' gullies and ribs, finer than the terrain drawn: from the
+    # height model's own 30 m, hollows dark and ridges light.
+    px = 2 * FAR / n
+    lon, lat = to_ll.transform(*to_grid(cx, cz))
+    fine = np.zeros((n, n))
+    for deg in sorted({int(v) for v in np.floor([lon.min(), lon.max()])}):
+        with rasterio.open(get(COP % (deg, deg), f'cop-{deg}.tif')) as d_:
+            a_ = d_.read(1)
+            i, j = (d_.bounds.top - lat) / d_.res[1] - .5, (lon - d_.bounds.left) / d_.res[0] - .5
+            m = (lon >= deg) & (lon < deg + 1)
+            fine[m] = ndimage.map_coordinates(a_, [i[m], j[m]], order=1, mode='nearest')
+    ribs = sum(k * (ndimage.gaussian_filter(fine, 1) - ndimage.gaussian_filter(fine, s / px)) for s, k in ((60, .035), (160, .014)))
+    far_rgb *= (1 + .42 * np.tanh(ribs))[..., None]
 
     # The scan's brightness at every metre sharpens the 10 m picture: tarmac,
     # gravel, worn paths, hay strips. What stands or is drawn on the ground is
@@ -528,7 +580,9 @@ def main():
     woods = np.clip(blur((cut(tall) > 3).astype(np.float32), 2.2) * 1.3, 0, 1)
     detail = np.where(empty, 1, np.clip((B + .25) / (blur(B * solid, 7) / np.maximum(blur(solid, 7), .05) + .25), .6, 1.5))
     detail = 1 + (detail - 1) * (1 - woods) * .75
-    clear = ~(ndimage.binary_dilation(cut(on_roof), iterations=1) | ndimage.binary_dilation(cut(drawn), iterations=1) | cut(wet) | (cut(tall) > 2.5))
+    # (The banks too: the picture's pixels there are half water, pale grey.)
+    bank = ndimage.binary_dilation(cut(wet), iterations=9)
+    clear = ~(ndimage.binary_dilation(cut(on_roof), iterations=1) | ndimage.binary_dilation(cut(drawn), iterations=1) | bank | (cut(tall) > 2.5))
     # The meadow beside a road or under a roof.
     fill, todo = near_rgb.copy(), ~clear & (woods < .5)
     for s in (4., 10., 25.):

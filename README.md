@@ -286,8 +286,11 @@ slice has the buoyancy of the water it moves aside, planing lift from its
 speed and angle (after Savitsky's planing hull figures), skin friction, and
 its sides' grip on the water. Behind the step the water is left in a trough,
 so the plane can rotate and unstick. Wind raises small waves
-(JONSWAP, for 100 m of water), and the river carries the plane downstream at
-the speed it is drawn flowing. `src/sim/water.js` says where the water is. Any other
+(JONSWAP, for 100 m of water), and a river carries the plane downstream:
+its speed comes from how steeply it falls, how wide it is and how much water it
+carries (Manning's formula; `discharge` in `src/sim/location.js` is an estimate).
+The Drau runs at about 2 m/s, Lake Bohinj's river at 1 to nearly 4, standing in
+waves where it's fast. Slack by the banks. `src/sim/water.js` says where the water is. Any other
 plane that comes down in water floats, drags to a stop and drowns its motor.
 FMS sells a float set for this model but publishes no sizes, so the floats'
 size and weight are estimates.

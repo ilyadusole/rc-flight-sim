@@ -23,6 +23,22 @@ import { addCloudShadows } from './clouds.js';
 import { addSnowCover, snowUniforms } from './snow.js';
 import { SCAN } from './scans.js';
 
+/**
+ * GLSL functions for alpineGround (outside main). drift(): the turf's picture
+ * with no repeat to it, however many times over it's laid: at each place one
+ * of many shifted copies, one running into the next (after Inigo Quilez's
+ * texture repetition).
+ */
+export const ALPINE_GLSL = /* glsl */ `
+  vec3 drift(sampler2D map, vec2 uv) {
+    float k = 9.0 * (0.7 * gNoise(uv * 0.83 + 3.7) + 0.3 * gNoise(uv * 2.1 + 11.0));
+    vec2 du = dFdx(uv), dv = dFdy(uv);
+    float i = floor(k), f = k - i;
+    vec3 a = textureGrad(map, uv + sin(vec2(3.0, 7.0) * i) * 7.3, du, dv).rgb;
+    vec3 b = textureGrad(map, uv + sin(vec2(3.0, 7.0) * (i + 1.0)) * 7.3, du, dv).rgb;
+    return mix(a, b, smoothstep(0.2, 0.8, f - 0.2 * (a.b - b.b)));
+  }`;
+
 /** GLSL for addGroundDetail (ground.js), on its colour `g`; null on low land. */
 export function alpineGround() {
   const from = LOCATION.layout.alpine?.from;
@@ -41,16 +57,24 @@ export function alpineGround() {
 
           // Broad and middling patches, pulled about so nothing repeats.
           vec2 pull = 11.0 * vec2(gNoise(p / 27.0), gNoise(p / 27.0 + 7.0));
-          vec3 wide = texture2D(turfRelief, (p + 3.0 * pull) / 211.0).rgb;
-          vec3 mid = texture2D(turfRelief, (p.yx + pull) / 53.0).rgb;
-          vec3 small = texture2D(turfRelief, (p - pull.yx) / 14.0).rgb;
+          vec2 ax = dFdx(p), ay = dFdy(p);
+          // Metres to a pixel. Where a patch is only a few pixels the next
+          // size up takes its place: small ones side by side by the hundred
+          // are a weave, not a hillside.
+          float mpp = sqrt(length(ax) * length(ay));
+          float far1 = smoothstep(0.10, 0.45, mpp), far2 = smoothstep(0.35, 1.6, mpp), far3 = smoothstep(1.5, 6.0, mpp);
+          vec3 wide = drift(turfRelief, (p + 3.0 * pull) / 211.0);
+          vec3 broad = drift(turfRelief, (p.yx + 5.0 * pull) / 970.0);
+          vec3 mid = mix(texture2D(turfRelief, (p.yx + pull) / 53.0).rgb, wide, far2);
+          vec3 small = mix(texture2D(turfRelief, (p - pull.yx) / 14.0).rgb, mid, far1);
+          wide = mix(wide, broad, 0.35 + 0.65 * far3);
           // The scanned meadow, twice over, turned and at two sizes.
           const mat2 turnA = mat2(0.83, 0.558, -0.558, 0.83), turnB = mat2(-0.29, 0.957, -0.957, -0.29);
           vec2 noSlope;
-          vec2 ax = dFdx(p), ay = dFdy(p);
           vec3 scanA = scanAt(turnA * p / 13.0, ${SCAN.meadow}.0, turnA * ax / 13.0, turnA * ay / 13.0, noSlope).rgb;
           vec3 scanB = scanAt(turnB * p / 31.0, ${SCAN.meadow}.0, turnB * ax / 31.0, turnB * ay / 31.0, noSlope).rgb;
           vec3 mottle = mix(scanA, scanB, smoothstep(0.35, 0.65, gNoise(p / 41.0 + 3.0)) * 0.6 + 0.2);
+          mottle = mix(mottle, vec3(1.0), far1);
 
           float dry = smoothstep(0.40, 0.66, 0.42 * wide.b + 0.36 * mid.b + 0.22 * small.b + 0.10 * (steep - 0.35));
           vec3 lush = vec3(0.098, 0.140, 0.040), tawny = vec3(0.225, 0.190, 0.084);
@@ -76,8 +100,12 @@ export function alpineGround() {
           alpMeadow *= 1.0 - slid;
 
           // Woods seen from above or across the valley: crown by crown.
-          float crowns = texture2D(turfRelief, (p + pull) / 83.0).b + texture2D(turfRelief, (p.yx - pull) / 37.0).b - 1.0;
-          g *= 1.0 + alpK * wood * clamp(crowns * 1.9, -0.5, 0.6) * (1.0 - 0.65 * smoothstep(900.0, 3000.0, length(vGroundWorld - cameraPosition)));
+          float crowns = mix(texture2D(turfRelief, (p.yx - pull) / 37.0).b, wide.b, far2) + mix(drift(turfRelief, (p + pull) / 83.0).b, broad.b, far3) - 1.0;
+          g *= 1.0 + alpK * wood * clamp(crowns * 1.9, -0.5, 0.6) * (1.0 - 0.45 * smoothstep(900.0, 3000.0, length(vGroundWorld - cameraPosition)));
+          // (And each crown, lit on one side, till they're too small to see.)
+          float tops = (gNoise(p / 7.0) - gNoise((p + vec2(3.0, 2.0)) / 7.0)) * (1.0 - smoothstep(2.0, 5.0, mpp))
+            + 0.8 * (gNoise(p / 19.0 + 5.0) - gNoise((p + vec2(8.0, 5.0)) / 19.0 + 5.0)) * (1.0 - smoothstep(6.0, 14.0, mpp));
+          g *= 1.0 + alpK * wood * clamp(tops * 0.9, -0.5, 0.7);
           // From among the trees you see what's under them instead: needles,
           // moss and bilberry.
           float within = wood * alpK * (1.0 - smoothstep(60.0, 220.0, length(vGroundWorld - cameraPosition)));

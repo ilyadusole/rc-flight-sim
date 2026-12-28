@@ -338,6 +338,8 @@ const BOHINJ = {
     lake: { x:-1838, z:-375, rx:2460, rz:750, angle:0, level:-5, depth:12, alpine:true, bohinj:true },
     // (From the little beach by the bridge.)
     water: { pilot: [-6.5, 22.6], start: [-44, -9] },
+    // m3/s in the Sava Bohinjka and the Mostnica: lively, with snow melting above.
+    discharge: [30, 10],
     cells: [[96,4],[512,8],[1088,16],[1600,32],[7168,64],[15360,128]],
     coniferMix: [['spruce',92],['larch',8]],
     alpine: { from: -50 }, haze:.48,

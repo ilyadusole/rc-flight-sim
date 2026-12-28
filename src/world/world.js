@@ -30,7 +30,7 @@ import { CloudLayer, cloudUniforms, addCloudShadows, CLOUD_GLSL } from './clouds
 import { VolumetricClouds } from './volclouds.js';
 import { addLandingShadows } from './landing.js';
 import { updateHillShade } from './hillShade.js';
-import { addStripGrass, addGroundDetail, groundUniforms } from './ground.js';
+import { addStripGrass, addGroundDetail, groundTint, groundUniforms } from './ground.js';
 import { seasonFor } from './seasons.js';
 import { broadleafCrown, conifer, trunk, coniferTrunk, simpleTrunk, blobCrown, addLeafShading, leafUniforms } from './trees.js';
 import { fluffyCrown, crownWood, fluffyConifer, coniferWood, makeFluffy, fluffyDepthMaterial, pickAsBall, setLeafDetail, setLeafSpecies, leafTexture, LEAF_ROWS } from './fluffy.js';
@@ -1038,10 +1038,6 @@ export class World {
     geo.rotateX(-Math.PI / 2);
     const p = geo.attributes.position;
     const colors = [];
-    // Vertex colours multiply the grass texture, so keep them light.
-    const c1 = new Color('#f2ffd8');
-    const c2 = new Color('#c4d79c');
-    const c3 = new Color('#e8e2c0');
     const tmp = new Color();
     for (let i = 0; i < p.count; i++) {
       const ix = i % (seg + 1);
@@ -1051,10 +1047,7 @@ export class World {
       const h = gridHeight(ix, iz);
       p.setXYZ(i, x, h, z);
       geo.attributes.uv.setXY(i, x / size + .5, .5 - z / size);
-      const n = Math.sin(x * 0.011) * Math.cos(z * 0.013) * 0.5 + 0.5;
-      tmp.copy(c1).lerp(c2, n * 0.8);
-      // (Hills paler, except where a site's map has the real colours.)
-      if (h > 40 && !LOCATION.data?.farGround) tmp.lerp(c3, Math.min(1, (h - 40) / 120));
+      groundTint(x, z, h, tmp);
       colors.push(tmp.r, tmp.g, tmp.b);
     }
     geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
