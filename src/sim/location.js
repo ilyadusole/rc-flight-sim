@@ -303,6 +303,7 @@ const REITERALM = {
 const DOLOMITES = {
   id: 'dolomites',
   name: 'Dolomites · Alpine Lake',
+  hidden: true, // (left out for now: ?field=dolomites still opens it)
   summary: 'A fictional alpine lake between limestone towers. Fly north from the meadow through the middle arch of the stone viaduct.',
   layout: {
     dolomites: true, angle: -90, pilot: [0, 36], takeoff: { x: 0, z: 28, heading: 0 },
