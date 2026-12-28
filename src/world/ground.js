@@ -299,7 +299,7 @@ export function addGroundDetail(material, opts = {}) {
   #ifdef SHORE_MESH
         // The bank, and just under the water (water.js).
         if (offShore < 0.0 && p.x < ${SHORE_FROM.toFixed(1)} && vGroundWorld.y > LAKE_LEVEL - ${(WATERLINE - 0.002).toFixed(3)}) discard;
-        if (offShore > 0.0 && vGroundWorld.y < LAKE_LEVEL - ${(WATERLINE - 0.002).toFixed(3)} && offShore > 0.8) discard;
+        if (offShore > 0.0 && vGroundWorld.y < LAKE_LEVEL - ${(WATERLINE - 0.002).toFixed(3)} && offShore > 2.0) discard;
   #else
         // The grid leaves it out: its triangles meet the water in steps.
         if (p.x < ${SHORE_FROM.toFixed(1)} && offShore < ${(SHORE_WIDE - 0.5).toFixed(1)} && (offShore > 0.0 || vGroundWorld.y > LAKE_LEVEL - ${(WATERLINE + 0.01).toFixed(3)})) discard;

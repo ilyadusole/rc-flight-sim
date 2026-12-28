@@ -312,7 +312,9 @@ function makeShallows(groundTexture) {
   }
   // Along the water, where the bank is trimmed to the shoreline a step above
   // the lake's floor, and where the hillside takes over.
-  const shore = hangSkirts(pos, bank, add, shoreDistance, 0.25, (y) => [y, Math.min(y, LAKE.level - WATERLINE) - 0.02]);
+  // (Twice: down the lake the squares are big enough for the first to stray
+  // over the line, and be trimmed off.)
+  const [shore, inland] = [0.25, 1.4].map((at) => hangSkirts(pos, bank, add, shoreDistance, at, (y) => [y, Math.min(y, LAKE.level - WATERLINE) - 0.02]));
   const hillside = hangSkirts(pos, bank, add, shoreDistance, SHORE_WIDE, (y, x, z) => [Math.max(y, gridSurfaceAt(x, z)), Math.min(y, gridSurfaceAt(x, z)) - 1], (x) => (x > -300 ? 4 : 1));
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
@@ -320,7 +322,7 @@ function makeShallows(groundTexture) {
   g.setAttribute('color', new Float32BufferAttribute(col, 3));
   g.setIndex(index.concat(bank));
   g.computeVertexNormals();
-  for (const list of [skirts, shore, hillside]) for (const k of list) g.attributes.normal.setXYZ(k, 0, 1, 0); // (lit as the ground is)
+  for (const list of [skirts, shore, inland, hillside]) for (const k of list) g.attributes.normal.setXYZ(k, 0, 1, 0); // (lit as the ground is)
   const mat = addTurfRelief(addGroundDetail(new MeshLambertMaterial({ map: groundTexture, vertexColors: true }), { alpine: true, shore: true }));
   const bed = new Mesh(g, addSnowCover(addCloudShadows(mat), { sparkle: true }));
   bed.receiveShadow = true;
