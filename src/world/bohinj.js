@@ -1,6 +1,6 @@
 import { SCAN_GLSL, villageUniform } from './scans.js';
 import { Float32BufferAttribute, ExtrudeGeometry, Matrix4, Mesh, MeshLambertMaterial, Shape } from 'three';
-import { church as plan, churchAt, churchTurn, decks, span, yard } from '../sim/bohinj.js';
+import { church as plan, churchAt, churchTurn, decks, span, wings, yard } from '../sim/bohinj.js';
 import { heightAt } from '../sim/terrain.js';
 import { Solids } from './solids.js';
 import { addCloudShadows } from './clouds.js';
@@ -9,11 +9,19 @@ import { addSnowCover } from './snow.js';
 const slate = '#454344', plaster = '#fff5dc', trim = '#b56640', dark = '#362b27';
 const stone = ['#9d9589','#b9ad98','#cfbfaa','#a69788','#c5bfb3'];
 
+const STONES = 45; // round each arch
+
 function bridge(s) {
   // Work in the vertical section, then rotate the span onto the north-south road.
   s.at.makeRotationY(-Math.PI/2);
   const { radius:r, spring:y } = span;
   for (const centre of span.centres) {
+    // How the stone is laid round this arch (metres; see `laid` below): along
+    // the curve under it, and each stone of the ring its own.
+    const vault = (x, y0, z, nx) => {
+      const [a, d] = [Math.atan2(y0 - y, z - centre), Math.hypot(y0 - y, z - centre)];
+      return Math.abs(nx) > .9 || d > r + .02 ? null : [x, a * r, 1];
+    };
     const sec = new Shape();
     const a = Math.acos(.85);
     sec.moveTo(-9,-14);
@@ -24,13 +32,34 @@ function bridge(s) {
     sec.lineTo(9,0);
     sec.lineTo(-9,0);
     sec.closePath();
-    s.add(new ExtrudeGeometry(sec,{depth:8,bevelEnabled:false}), new Matrix4().makeTranslation(centre,0,-4),'#978877');
-    const step = (Math.PI-2*a)/33;
-    for (let i=0; i<33; i++) {
-      const angle = a + (i+.5)*step;
-      s.box(centre+10.3*Math.cos(angle),y+10.3*Math.sin(angle),0,
-        i===16?.86:.61,step*9.92,8.14,stone[i*3%5],[0,0,angle]);
+    s.lay = vault;
+    s.add(new ExtrudeGeometry(sec,{depth:8,bevelEnabled:false,curveSegments:STONES}), new Matrix4().makeTranslation(centre,0,-4),'#978877');
+    // The ring of cut stones round each face, wedges with their joints
+    // pointing at the middle of the arch; the keystone stands proud.
+    const step = (Math.PI-2*a)/STONES;
+    for (let i=0; i<STONES; i++) {
+      const key = i === (STONES-1)/2;
+      const [a0, a1] = [a + i*step, a + (i+1)*step];
+      const [r0, r1] = [r-.015, r + (key ? .98 : i%2 ? .74 : .66)];
+      const wedge = new Shape();
+      wedge.moveTo(r0*Math.cos(a0), r0*Math.sin(a0));
+      wedge.lineTo(r1*Math.cos(a0), r1*Math.sin(a0));
+      wedge.lineTo(r1*Math.cos(a1), r1*Math.sin(a1));
+      wedge.lineTo(r0*Math.cos(a1), r0*Math.sin(a1));
+      wedge.closePath();
+      // (Across it, -1 to 1; m up from its middle, and 10 x its height; which stone it is.)
+      s.lay = (x, y0, z, nx) => {
+        const [b, d] = [Math.atan2(y0 - y, z - centre), Math.hypot(y0 - y, z - centre)];
+        if (Math.abs(nx) < .9) return [x, b * r, 1];
+        return [Math.sign(b - (a0+a1)/2), (d - (r0+r1)/2) + 10 * Math.round((r1-r0) * 50), 2 + i + (centre > 0 ? 50 : 0)];
+      };
+      const deep = key ? .5 : .42;
+      for (const side of [-1,1]) {
+        const g = new ExtrudeGeometry(wedge,{depth:deep,bevelEnabled:false});
+        s.add(g, new Matrix4().makeTranslation(centre, y, side > 0 ? 4 + (key ? .11 : .06) - deep : -4 - (key ? .11 : .06)), stone[(i*3+(side>0?1:0))%5]);
+      }
     }
+    s.lay = null;
   }
   for (const sign of [-1,1]) {
     s.box(21*sign,-6,0,6,12,8,'#958879');
@@ -41,8 +70,22 @@ function bridge(s) {
       for (let j=0;j<2;j++) s.box(u,.24+.38*j,4*sign,1.68,.36,.032,stone[(i+j*3)%5]);
     }
   }
-  s.box(0,.02,0,48,.05,7.02,'#777372');
+  // (Deep enough that its underside, which casts its shadow, isn't just under its top.)
+  s.box(0,-.255,0,49.4,.6,7.02,'#777372');
   s.at.identity();
+  for (const [[ax, az], [bx, bz]] of wings) {
+    const [dx, dz] = [bx-ax, bz-az];
+    const turn = [0, -Math.atan2(dz, dx), 0];
+    const l = Math.hypot(dx, dz);
+    s.box((ax+bx)/2, -.32, (az+bz)/2, l+.3, 2.36, .5, '#a29484', turn);
+    const n = Math.round(l);
+    for (let i=0;i<n;i++) {
+      const t = (i+.5)/n;
+      s.box(ax+dx*t, .92, az+dz*t, l/n+.08, .17, .61, stone[i%5], turn);
+    }
+    s.box(bx, .1, bz, .72, 2.1, .72, '#b9ad98', turn);
+    s.box(bx, 1.2, bz, .86, .16, .86, '#cfbfaa', turn);
+  }
 }
 
 // (Parts are laid out in the church's own frame: src/sim/bohinj.js.)
@@ -190,18 +233,23 @@ function roof(s, { x, z, w, d, eave, ridge }, over, wall) {
 // The bridge, church and houses still draw in one batch.
 class VillageSolids extends Solids {
   surface = [];
+  laid = [];
   masonry = true;
+  lay = null; // (x, y, z, nx): [u, v (m), kind], or null for flat courses
   add(geometry, placement, colour) {
     super.add(geometry, placement, colour);
     const fabric = colour === '#817e78' || colour === '#777372' ? [3,2,.004]
       : this.masonry ? [0,3.3,.012]
       : [slate,'#854431','#6e5142'].includes(colour) ? [1,3.6,.014]
       : [2,2.6,.003];
-    while (this.surface.length < this.pos.length) this.surface.push(...fabric);
+    for (let i = this.surface.length; i < this.pos.length; i += 3) {
+      this.surface.push(...fabric);
+      this.laid.push(...(this.lay?.(this.pos[i], this.pos[i+1], this.pos[i+2], this.nor[i]) ?? [0, 0, 0]));
+    }
     return this;
   }
   geometry() {
-    return super.geometry().setAttribute('surface', new Float32BufferAttribute(this.surface,3));
+    return super.geometry().setAttribute('surface', new Float32BufferAttribute(this.surface,3)).setAttribute('laid', new Float32BufferAttribute(this.laid,3));
   }
 }
 
@@ -209,9 +257,9 @@ function material() {
   const m = new MeshLambertMaterial({vertexColors:true});
   m.onBeforeCompile = shader => {
     shader.uniforms.scans = villageUniform();
-    const vars = 'varying vec3 fabric, localPoint, faceNormal;\n';
-    shader.vertexShader = vars + 'attribute vec3 surface;\n' + shader.vertexShader
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfabric=surface; localPoint=position; faceNormal=normal;');
+    const vars = 'varying vec3 fabric, localPoint, faceNormal, laying;\n';
+    shader.vertexShader = vars + 'attribute vec3 surface, laid;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfabric=surface; localPoint=position; faceNormal=normal; laying=laid;');
     shader.fragmentShader = vars + shader.fragmentShader
       .replace('#include <common>', '#include <common>\n'+SCAN_GLSL)
       .replace('#include <color_fragment>', `
@@ -219,14 +267,35 @@ function material() {
         vec3 side = abs(faceNormal.y)>.999 ? vec3(1.,0.,0.) : normalize(vec3(faceNormal.z,0.,-faceNormal.x));
         vec3 rise = cross(faceNormal,side);
         vec2 tile = vec2(dot(localPoint,side),dot(localPoint,rise))/fabric.y;
+        float layer = fabric.x, deep = fabric.z;
+        // Under an arch the courses run across it, one after another round the curve.
+        if (laying.z > .5 && laying.z < 1.5) {
+          side = vec3(1.,0.,0.);
+          rise = normalize(vec3(0.,-faceNormal.z,faceNormal.y));
+          tile = laying.xy/fabric.y;
+        }
+        // A cut stone of the arch's ring: plain dressed stone, its own shade
+        // and grain, with a joint round it.
+        float cut = step(1.5, laying.z), joint = 0.;
+        if (cut > .5) {
+          float tens = floor(laying.y/10. + .5);
+          vec2 at = vec2(laying.x*.234, laying.y - 10.*tens);
+          vec2 edge = vec2(.234, tens/100.) - abs(at);
+          float ragged = .007*sin(at.y*31. + laying.z*5.) + .006*sin(at.x*47. + at.y*23. + laying.z);
+          float thin = fwidth(at.y) + fwidth(at.x);
+          joint = 1. - smoothstep(.008, .026 + thin, min(edge.x,edge.y) + ragged);
+          layer = 2.; deep = .012;
+          tile = at/1.1 + fract(laying.z*vec2(.618,.383));
+        }
         vec2 relief;
-        vec4 sampleColour = scanAt(tile,fabric.x,dFdx(tile),dFdy(tile),relief);
-        diffuseColor.rgb *= mix(vec3(1.),sampleColour.rgb,fabric.x==2. ? .58 : .91);
+        vec4 sampleColour = scanAt(tile,layer,dFdx(tile),dFdy(tile),relief);
+        diffuseColor.rgb *= mix(vec3(1.),sampleColour.rgb,layer==2. ? .58 : .91);
+        if (cut > .5) diffuseColor.rgb *= mix(.8,1.12,fract(laying.z*.754))*(.62+.55*sampleColour.a)*mix(1.,.42,joint);
         diffuseColor.rgb *= .57+.43*smoothstep(-5.,-1.,localPoint.y);
       `)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
-        normal = scanTilt(normal,mat3(viewMatrix)*side,mat3(viewMatrix)*rise,relief,fabric.z);
+        normal = scanTilt(normal,mat3(viewMatrix)*side,mat3(viewMatrix)*rise,relief,deep);
       `);
   };
   m.customProgramCacheKey = () => 'bohinj-masonry';

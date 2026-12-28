@@ -8,7 +8,7 @@
 // one fades in: two at a time). Glacier melt: milky grey-green, clear only
 // in the last few decimetres at the edge.
 import { BufferGeometry, ShapeUtils, Vector2, Color, DataTexture, DataUtils, Float32BufferAttribute, Group, HalfFloatType, IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, RedFormat, Vector3 } from 'three';
-import { BANK, OUTLET, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
+import { BANK, JOIN, OUTLET, RIVER, RIVER_REACH, carved, riverAt } from '../sim/routes.js';
 import { heightAt } from '../sim/terrain.js';
 import { LOCATION } from '../sim/location.js';
 import { addGroundDetail, groundTint } from './ground.js';
@@ -71,13 +71,25 @@ function bed(texture) {
   const uv = [];
   const col = [];
   const tint = new Color();
-  const out = [-9.3, -7.5, -6, -4.6, -3.3, -2.2, -1.2, -0.5, 0, 0.5, 1.3, 2.6, 4.6, 8];
+  const out = [-11.8, -10.3, -9.1, -7.5, -6, -4.6, -3.3, -2.2, -1.2, -0.5, 0, 0.5, 1.3, 2.6, 4.6, 8];
   const index = strip(
     stations(4, (o) => Math.max(Math.abs(o.x), Math.abs(o.z)) < RIVER_REACH + 6),
-    (o) => [...out.map((d) => o.left - d), ...out.slice().reverse().map((d) => d - o.right)],
+    (o) => {
+      // The terrain leaves out all within BANK of the water's nearest point.
+      // Where the bank widens just up or down from here, that's further out
+      // than straight across: stretch this row to reach it, or there's a gap.
+      const row = [1, -1].map((side) => {
+        const w = side > 0 ? o.left : o.right;
+        let far = -out[0];
+        while (far < 24 && (riverAt(o.x + side * o.dz * (w + far), o.z - side * o.dx * (w + far), true)?.d ?? 99) < BANK + 2.5) far += 0.5;
+        return out.map((d) => side * (w - (d < 0 ? (d * far) / -out[0] : Math.min(d, w))));
+      });
+      return [...row[0], ...row[1].reverse()];
+    },
     (o, u, x, z) => {
       const h = heightAt(x, z);
-      pos.push(x, h, z);
+      // (Its edges just above the ground, not to leave a slit between them.)
+      pos.push(x, h + ((riverAt(x, z, true)?.d ?? 99) > BANK - 0.1 ? 0.03 : 0), z);
       uv.push(x / 6, -z / 6);
       groundTint(x, z, h, tint).toArray(col, col.length);
     },
@@ -229,7 +241,15 @@ function water() {
   const mat = waterMaterial(false);
   // Near the field every metre or so, to stand up in waves; coarse beyond.
   const FINE = 1.2;
-  const list = stations(FINE, () => true).filter((o, i) => !o.keep || i % 6 === 0 || Math.max(Math.abs(o.x), Math.abs(o.z)) < RIVER_REACH);
+  const all = stations(FINE, () => true);
+  // A river that joins another runs on out into it, fading into its water.
+  if (JOIN) {
+    const o = all.findLast((q) => q.keep);
+    for (let t = 1; t <= 14; t++) all.push({ ...o, s: o.s + t * FINE, x: o.x + o.dx * t * FINE, z: o.z + o.dz * t * FINE });
+  }
+  const joined = JOIN ? all.findLastIndex((q) => !q.keep) : Infinity;
+  all.forEach((o, i) => (o.side = i > joined));
+  const list = all.filter((o, i) => !o.keep || i % 6 === 0 || Math.max(Math.abs(o.x), Math.abs(o.z)) < RIVER_REACH);
   // (In stretches, so those out of sight aren't drawn.)
   let from = 0;
   for (let i = 1; i <= list.length; i++) {
@@ -246,6 +266,7 @@ function stretch(list, mat) {
   const st = [];
   const flow = [];
   const run = [];
+  const { side } = list.at(-2);
   const f = [0, 0.07, 0.15, 0.24, 0.33, 0.42, 0.5, 0.58, 0.67, 0.76, 0.85, 0.93, 1];
   const index = strip(
     list,
@@ -255,9 +276,20 @@ function stretch(list, mat) {
       // (Beyond the carved part it lies on the ground, as the laser scan
       // found the water.)
       pos.push(x, c >= 1 ? o.level : Math.max(o.level, heightAt(x, z) + 0.7 * (1 - c)), z);
-      st.push(o.s, u, u > 0 ? o.left : o.right, c);
+      const own = (u > 0 ? o.left : o.right) - Math.abs(u);
+      let inside = own;
+      let there = 1;
+      // Where two rivers meet there's no bank between them.
+      if (JOIN && Math.hypot(x - JOIN.x, z - JOIN.z) < 60) {
+        inside = Math.max(own, -(riverAt(x, z)?.d ?? 99));
+        if (side) {
+          const main = -(riverAt(x, z, false, JOIN.from)?.d ?? 99);
+          there = (1 - ease(main / 7)) * (1 - ease(main / 1.5) * (1 - ease(own / 3)));
+        }
+      }
+      st.push(o.s, u, inside + Math.abs(u), c);
       flow.push(o.dx, o.dz, o.rapid);
-      run.push(o.v, o.phase);
+      run.push(o.v, o.phase, there);
     },
   );
   const g = new BufferGeometry();
@@ -265,14 +297,16 @@ function stretch(list, mat) {
   g.setAttribute('normal', new Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   g.setAttribute('riverSt', new Float32BufferAttribute(st, 4));
   g.setAttribute('riverFlow', new Float32BufferAttribute(flow, 3));
-  g.setAttribute('riverRun', new Float32BufferAttribute(run, 2));
+  g.setAttribute('riverRun', new Float32BufferAttribute(run, 3));
   g.setIndex(index);
   const mesh = new Mesh(g, mat);
-  mesh.renderOrder = LAYER.water;
+  mesh.renderOrder = LAYER.water + (side ? 0.5 : 0);
   mesh.receiveShadow = true;
   mesh.userData.kind = 'water';
   return mesh;
 }
+
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 // The river's standing waves (standingWave in src/sim/routes.js): (height m,
 // slope downstream, slope to the left) `s` m along, `u` m left of the middle,
@@ -298,14 +332,14 @@ function waterMaterial(still) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\n#ifdef STILL\nattribute float rim;\n#else\nattribute vec4 riverSt; attribute vec3 riverFlow; attribute vec2 riverRun; varying float vRapid; varying vec2 vRun;\nuniform float uWaterTime;\n' + STANDING_GLSL + '\n#endif\nvarying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;')
+      .replace('#include <common>', '#include <common>\n#ifdef STILL\nattribute float rim;\n#else\nattribute vec4 riverSt; attribute vec3 riverFlow; attribute vec3 riverRun; varying float vRapid; varying vec3 vRun;\nuniform float uWaterTime;\n' + STANDING_GLSL + '\n#endif\nvarying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRiverWorld = position;
         #ifdef STILL
         vSt = vec4(position.x, position.z, rim, 1.0); vFlow = vec2(1.0, 0.0);
         #else
         vSt = riverSt; vFlow = riverFlow.xy; vRapid = riverFlow.z; vRun = riverRun;
-        transformed.y += riverSt.w * standing(riverSt.x, riverSt.y, riverSt.z - abs(riverSt.y), riverRun).x;
+        transformed.y += riverSt.w * standing(riverSt.x, riverSt.y, riverSt.z - abs(riverSt.y), riverRun.xy).x;
         vRiverWorld = transformed;
         #endif`);
     shader.fragmentShader = shader.fragmentShader
@@ -313,7 +347,7 @@ function waterMaterial(still) {
         varying vec4 vSt; varying vec2 vFlow; varying vec3 vRiverWorld;
         #ifndef STILL
         varying float vRapid;
-        varying vec2 vRun;
+        varying vec3 vRun; // (speed, phase; and how much of it is left, running into another)
         #endif
         ${FLOAT_GLSL}
         uniform float uWaterTime;
@@ -424,7 +458,7 @@ function waterMaterial(still) {
           vec2 sl = wave.yz * rough;
           #ifndef STILL
           // The standing waves, and their crests breaking back upstream.
-          vec3 stand = vSt.w * standing(vSt.x, vSt.y, inside, vRun);
+          vec3 stand = vSt.w * standing(vSt.x, vSt.y, inside, vRun.xy);
           sl += stand.yz;
           float breaking = fast * smoothstep(-0.02, 0.13, stand.x + 0.3 * stand.y);
           #endif
@@ -477,6 +511,9 @@ function waterMaterial(still) {
           vec3 white = outgoingLight / max(diffuseColor.rgb, 0.01) * 0.72;
           colour = mix(colour, white, foam);
           a = max(a, foam);
+          #ifndef STILL
+          a *= vRun.z;
+          #endif
           #ifdef STILL
           // The shore: reeds and wet mud, in clumps, thinning into the grass.
           float ragged = rvNoise(vRiverWorld.xz / 2.6).x * 1.5 + rvNoise(vRiverWorld.xz / 0.7).x * 0.7;
@@ -538,7 +575,7 @@ export function riverGround(isBed) {
       float riverOut = max(abs(p.x), abs(p.y)) < ${(RIVER_REACH - 1).toFixed(1)} ? riverEdgeAt(p) : 99.0;
       ${OUTLET ? `vec2 fromLake = p - vec2(${OUTLET.x.toFixed(3)}, ${OUTLET.z.toFixed(3)});
       if (dot(fromLake, vec2(${OUTLET.dx.toFixed(5)}, ${OUTLET.dz.toFixed(5)})) < ${isBed ? '-0.02' : '0.02'} && length(fromLake) < ${OUTLET.reach.toFixed(1)}) riverOut = 99.0;` : ''}
-      ${isBed ? `if (riverOut > ${BANK.toFixed(1)}) discard;` : `if (riverOut < ${(BANK - 0.3).toFixed(1)}) discard;`}`,
+      ${isBed ? `if (riverOut > ${(BANK + 2.3).toFixed(1)}) discard;` : `if (riverOut < ${(BANK - 0.3).toFixed(1)}) discard;`}`,
     bankColour: !isBed ? '' : /* glsl */ `
       {
         // Rough grass and willow scrub down the bank, shingle along

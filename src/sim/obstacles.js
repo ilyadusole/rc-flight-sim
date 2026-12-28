@@ -19,9 +19,10 @@ import { liftLines, cablePoint } from './ski.js';
 import { powerLines } from './power.js';
 import { landmarks, landmarkShapes } from './landmarks.js';
 import { JETTY, jettyAt, jettyPosts } from './jetty.js';
-import { heightAt } from './terrain.js';
+import { heightAt, nearestLake } from './terrain.js';
+import { carved, riverAt } from './routes.js';
 import { lakeQ, LAKE } from './lake.js';
-import { span, villageShapes } from './bohinj.js';
+import { shoreDistance, shoreMap, span, villageShapes } from './bohinj.js';
 import { alpineTrees, bridgeShapes, vaultContact } from './dolomites.js';
 import { clearForFlight } from './skiLaunch.js';
 import { CROWN_SEEDS, crownShape, lumpScale, crownOf } from './treeShapes.js';
@@ -232,7 +233,7 @@ function makeBushes() {
       if (clear.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + w)) continue;
       add(x, z, h, w);
     }
-    out.splice(0, out.length, ...besideBuildings(out, LOCATION.data.buildings ?? []));
+    out.splice(0, out.length, ...besideBuildings(outOfWater(out), LOCATION.data.buildings ?? []));
     // Belts of tall bushes from the site layout: two staggered rows, 2.5 m apart.
     for (const b of LOCATION.layout.bushBelts ?? []) {
       const [ax, az] = b.from;
@@ -260,6 +261,33 @@ function makeBushes() {
     if (LAKE) return out.filter((b) => lakeQ(b.x, b.z) >= 1.4);
   }
   return out;
+}
+
+/** How far (x, z) is from the nearest water's edge at a real site (m; negative in it; Infinity if not close). */
+function fromWater(x, z) {
+  let d = shoreMap ? shoreDistance(x, z) : Infinity;
+  if (LOCATION.data.lakes) d = Math.min(d, nearestLake(x, z)?.d ?? Infinity);
+  const r = riverAt(x, z);
+  return r && carved(x, z) > 0 ? Math.min(d, r.d) : d;
+}
+
+/** Bushes the scan found hanging over the water, moved back on to the bank. */
+function outOfWater(bushes) {
+  for (const b of bushes) {
+    const need = 1.2 * b.w + 0.3;
+    for (let k = 0; k < 6; k++) {
+      const d = fromWater(b.x, b.z);
+      if (!(d < need)) break;
+      const gx = fromWater(b.x + 0.4, b.z) - fromWater(b.x - 0.4, b.z);
+      const gz = fromWater(b.x, b.z + 0.4) - fromWater(b.x, b.z - 0.4);
+      const l = Math.hypot(gx, gz);
+      if (!(l > 1e-3 && l < 10)) break;
+      b.x += (gx / l) * (need - d + 0.05);
+      b.z += (gz / l) * (need - d + 0.05);
+    }
+  }
+  // (None left standing in a corner between two waters.)
+  return bushes.filter((b) => !(fromWater(b.x, b.z) < 1.05 * b.w));
 }
 
 /** A whole bush from an edited or added one ({ x, z, h, w }). */

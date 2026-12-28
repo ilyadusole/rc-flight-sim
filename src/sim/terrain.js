@@ -8,7 +8,7 @@
 // about, on a bigger terrain grid.
 import { LOCATION, inMown, clubAngle, inPolygon } from './location.js';
 import { strips, onStrip } from './skiLaunch.js';
-import { withLake } from './bohinj.js';
+import { onApproach, withApproach, withLake } from './bohinj.js';
 import { alpineHeight } from './dolomites.js';
 import { fieldStrips } from './launch.js';
 import { lakeCarve } from './lake.js';
@@ -194,7 +194,7 @@ function realHeight(x, z) {
 
 /** The terrain shape, before it is sampled onto the grid. */
 function shapeHeight(x, z) {
-  if (LOCATION.layout.bohinj) return withLake(x, z, realHeight(x, z), LOCATION.layout.lake.level);
+  if (LOCATION.layout.bohinj) return withApproach(x, z, withLake(x, z, realHeight(x, z), LOCATION.layout.lake.level));
   if (LOCATION.layout.dolomites) return alpineHeight(x, z, fbm);
   return LOCATION.data ? realHeight(x, z) : homeHeight(x, z);
 }
@@ -258,7 +258,10 @@ export function gridHeight(ix, iz) {
  * river (src/sim/routes.js) carved into them: exact, finer than the grid.
  */
 export function heightAt(x, z) {
-  return withRiver(x, z, gridSurfaceAt(x, z) + (LOCATION.layout.bohinj ? 0 : lakeCarve(x, z)));
+  const h = gridSurfaceAt(x, z);
+  if (!LOCATION.layout.bohinj) return withRiver(x, z, h + lakeCarve(x, z));
+  const kept = onApproach(x, z);
+  return kept < 1 ? withRiver(x, z, h) * (1 - kept) + h * kept : h;
 }
 
 /** The grid's own surface. Bohinj has its lake bed in the grid itself. */

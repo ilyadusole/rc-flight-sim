@@ -131,15 +131,17 @@ export const inLake = (x, z) => !!OUTLET && (x - OUTLET.x) * OUTLET.dx + (z - OU
  * edge (negative: in the water), level: its height, s: m downstream, dx, dz:
  * the way it flows, v: how fast (m/s, in the middle), u: m left of the middle,
  * phase: of its standing waves }.
- * (The same object each time. `upstream`: as if it began before its outlet.)
+ * (The same object each time. `upstream`: as if it began before its outlet;
+ * `before`: only stations up to there in the list.)
  */
 const found = { d: 0, level: 0, s: 0, dx: 1, dz: 0, v: 0, u: 0, phase: 0 };
-export function riverAt(x, z, upstream = false) {
+export function riverAt(x, z, upstream = false, before = Infinity) {
   if (!upstream && inLake(x, z)) return null;
   const list = reaches?.at(x, z);
   if (!list) return null;
   let best = Infinity;
   for (const i of list) {
+    if (i >= before) continue;
     const a = RIVER[i - 1];
     const b = RIVER[i];
     const dx = b.x - a.x;
@@ -164,6 +166,12 @@ export function riverAt(x, z, upstream = false) {
   }
   return best < Infinity ? found : null;
 }
+
+/** Where a second river joins the first: { x, z, from: its first station in the list }, or null. */
+export const JOIN = (() => {
+  const from = RIVER?.findIndex((q, i) => i && q.start) ?? -1;
+  return from > 0 ? { x: RIVER.at(-1).x, z: RIVER.at(-1).z, from } : null;
+})();
 
 /** How much of the channel is carved here (1 near the field, 0 where it ends). */
 export const carved = (x, z) => step((RIVER_REACH - Math.max(Math.abs(x), Math.abs(z))) / FADE);

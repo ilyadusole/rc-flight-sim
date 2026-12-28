@@ -556,6 +556,9 @@ Zooming in restores detail up to the range set by graphics quality.
 Detail reaches a quarter further round the plane you're watching, and less far
 towards the edges of the view. As a tree changes, its picture is blended away
 over the solid leafy tree, over about a second and a half.
+Bushes' pictures are matched to their leafy models in brightness and height, and
+bushes the scan found hanging over a river or lake stand back on its bank, so
+the change doesn't show against the water.
 The change is visual only. Collisions and wind still use the full scenery.
 
 Barrack Field and High School Field scenery contains Environment Agency LIDAR data (heights and intensity) © Environment Agency

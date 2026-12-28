@@ -6,7 +6,7 @@ import { buildEntry } from '../src/aircraft/defs.js';
 import cub from '../src/aircraft/models/buschtrottel-shockcub.json';
 import floats from '../src/aircraft/models/fms-super-cub-1300-floats.json';
 
-let env, Aircraft, waterBase;
+let env, Aircraft, waterBase, riverAt, shoreDistance;
 beforeAll(async () => {
   setLocation('bohinj', JSON.parse(readFileSync('src/locations/bohinj.json', 'utf8')));
   const { physicsGround: ground } = await import('../src/sim/terrain.js');
@@ -15,6 +15,8 @@ beforeAll(async () => {
   waterBase = wet.waterBase;
   env = { ground, water: wet.water, obstacles: new Obstacles() };
   ({ Aircraft } = await import('../src/sim/aircraft.js'));
+  ({ riverAt } = await import('../src/sim/routes.js'));
+  ({ shoreDistance } = await import('../src/sim/bohinj.js'));
 });
 
 it('keeps the meadow strips level and dry and the Super Cub afloat', () => {
@@ -79,6 +81,29 @@ it('stands the church on its hill by the road, its porch and gate open', async (
   // The wall stands clear of the road, all along it.
   for (const s of obstacles.shapes) if (s.name === 'the churchyard wall') expect(roadAt(s.x, s.z)).not.toBe('asphalt');
   expect(hits('the churchyard wall', 1.5, 2, -57)).toHaveLength(0);
+});
+
+it('keeps bushes, leaves and all, clear of the river and the lake', () => {
+  const wet = env.obstacles.bushes.filter((b) => {
+    const river = riverAt(b.x, b.z);
+    return (river ? river.d : 99) < b.w || shoreDistance(b.x, b.z) < b.w;
+  });
+  expect(wet.map((b) => [b.x, b.z])).toEqual([]);
+});
+
+it('carries the road on to the bridge at its own height, both ends', () => {
+  for (const z of [-34, -30, -26, -24.2, 24.2, 26, 30, 34]) {
+    for (const x of [-3, 0, 2.5]) expect(Math.abs(env.ground.heightAt(x, z)), `${x},${z}`).toBeLessThan(0.45);
+  }
+});
+
+it('stands the wheels on the bank as it is drawn, by the bridge', async () => {
+  // (Drawn from the terrain grid, but for the river's own bank within 9 m of its water.)
+  const { gridSurfaceAt } = await import('../src/sim/terrain.js');
+  for (const s of [-1, 1]) for (let z = 24; z <= 46; z += 1) for (let x = -12; x <= 6; x += 1) {
+    const d = riverAt(x, s * z, true)?.d ?? 99;
+    if (d >= 9) expect(Math.abs(env.ground.baseHeightAt(x, s * z) - gridSurfaceAt(x, s * z)), `${x},${s * z}`).toBeLessThan(0.02);
+  }
 });
 
 it('keeps trees and bushes off the launch strips, the bridge and the water', () => {

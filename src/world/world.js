@@ -1700,7 +1700,7 @@ export class World {
     const shapes = [
       // (Drawn from the same cards as the leafy ones at this quality.)
       ...CROWN_SEEDS.map((sd) => (anyBroad ? { leafy: fluffyCrown(sd, this.quality.leafy.detail), twigs: crownWood(sd), stretch: treeR(sd) } : null)),
-      ...(anyBush ? leafyBushShapes(this.quality.bushNear).map((g, k) => ({ leafy: g, twigs: bushTwigShapes()[k], leafRow: LEAF_ROWS.indexOf('hawthorn'), stretch: bushR, bold: 1.8 })) : [null, null]),
+      ...(anyBush ? leafyBushShapes(this.quality.bushNear).map((g, k) => ({ leafy: g, twigs: bushTwigShapes()[k], leafRow: LEAF_ROWS.indexOf('hawthorn'), stretch: bushR, bold: 1.8, gain: this.quality.bushNear === 'blob' ? [1.65, 1.5, 1.62] : [1.4, 1.28, 1.37], round: 0.45 })) : [null, null]),
       ...CONIFER_SHAPES.map(({ sp, c, seed }) => (has.has(sp) ? { leafy: fluffyConifer(c, seed, c.fronds ? 2 : this.quality.leafy.detail), twigs: coniferWood(c, seed), leafRow: LEAF_ROWS.indexOf(leafName(sp)), stretch: coniferR(sp), frame: CONIFER_FRAME } : null)),
     ];
     const atlas = this.impAtlas = bakeImpostors(this.renderer, shapes, this.quality.leafy.tile);

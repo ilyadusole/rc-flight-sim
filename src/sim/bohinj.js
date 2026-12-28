@@ -94,6 +94,33 @@ export function withLake(x, z, h, level) {
 
 export const span = { centres: [-9,9], radius: 10, spring: -11, halfWidth: 4, halfLength: 24 };
 
+/**
+ * The ground at (x, z), where it was `h`: the road comes up to the bridge at
+ * its own height on a bank of earth, spilling round the ends of the walls.
+ */
+export function withApproach(x, z, h) {
+  const out = Math.abs(z);
+  if (out > 44 || out < 14 || Math.abs(x) > 14) return h;
+  // (Level with the road over it, then down with the ground beyond.)
+  const top = -0.06 - 0.09 * Math.max(0, out - 31);
+  const side = Math.max(0, Math.abs(x + 0.4) - 5.2);
+  const end = Math.max(0, 23.4 - out);
+  // Round-shouldered, then as steep as earth lies.
+  const off = Math.hypot(0.65 * side, end);
+  return Math.max(h, top - 0.95 * (Math.sqrt(off * off + 0.6) - 0.775));
+}
+
+/** How much of that bank stands at (x, z), 0-1: the river's own bank isn't cut into it. */
+export function onApproach(x, z) {
+  const out = Math.abs(z);
+  if (out > 44 || out < 14 || Math.abs(x) > 14) return 0;
+  const t = Math.min(1, Math.hypot(Math.max(0, Math.abs(x + 0.4) - 5.2), Math.max(0, 23.4 - out)) / 6);
+  return (1 - t * t * (3 - 2 * t)) * Math.min(1, (44 - out) / 10);
+}
+
+/** Low walls carrying the parapets on, turning away from the road at each corner: [x, z] of both ends. */
+export const wings = [-1, 1].flatMap((s) => [-1, 1].map((t) => [[s * 3.75, t * 23.9], [s * 5.3, t * 27.6]]));
+
 // St John the Baptist, from the laser scan: laid out along its own axis, `z`
 // from the porch by the road to the tower at the far end and `x` across it
 // (north is +), heights above the road at the bridge.
@@ -144,6 +171,7 @@ export function villageShapes(ground) {
     ...b.centres.map(z => ({ ...box('Janezov most',-4,z,8,9,0), bohinjArch:z })),
     ...[-1,1].flatMap(s => [box('the parapet',s*3.75-.25,0,.5,b.halfLength,1,0),
       box('the abutment',-4,s*21,8,3,0)]),
+    ...wings.flatMap(([a, c]) => [0.15, 0.5, 0.85].map((t) => ({ name: 'the parapet', type: 'cylinder', x: a[0] + (c[0] - a[0]) * t, z: a[1] + (c[1] - a[1]) * t, r: 0.6, y0: -1.5, y1: 0.95 }))),
     ...churchShapes().map((b) => ({ type: 'building', name: 'St John the Baptist', b })),
     { type: 'cone', name: 'St John the Baptist', x: churchAt(church.tower.x, church.tower.z)[0], z: churchAt(church.tower.x, church.tower.z)[1], r: 2.6, y0: church.tower.eave, h: church.tower.spire - church.tower.eave },
     ...wall,

@@ -512,7 +512,8 @@ def main():
     s = slice(SIZE // 2 - r, SIZE // 2 + r)
     block = (on_roof | wet | ndimage.binary_dilation(drawn, iterations=1) | cleared)[s, s]
     bushes = bl.find_bushes(np.where(built > 1, 0, chm)[s, s], XS[s], XS[s], block, 6000)
-    bushes = [round(float(v), 1) for q in bushes for v in q]
+    ex, ez = side[-1][:2]  # (none in the mouth of the side river)
+    bushes = [round(float(v), 1) for q in bushes if np.hypot(q[0] - ex, q[1] - ez) > 9 for v in q]
 
     # --- Heights ---
     g = np.arange(-HALF, HALF + 1, CELL)
